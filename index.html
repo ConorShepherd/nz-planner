@@ -1990,13 +1990,12 @@ function osrmKey(waypoints) {
 }
 
 // A point off the road network (a hut, a summit, an island) gets snapped to whatever
-// road is nearest, which can be in the next valley and hours away. Reject a route
-// that is far slower than the distance between the points could explain.
-const OSRM_MAX_SNAP_M = 5000;
-function isBelievableDrive(waypoints, hrs) {
-  let km = 0;
-  for (let i = 1; i < waypoints.length; i++) km += haversine(waypoints[i-1], waypoints[i]);
-  return hrs <= 0.75 + km / 20;
+// road is nearest, which can be in the next valley and hours away. Don't trust a route
+// that had to move a point this far, or one far longer than the estimate for that leg.
+const OSRM_MAX_SNAP_M = 1000;
+function liveLegHours(leg) {
+  const hrs = osrmCache[osrmKey(leg.wps)];
+  return (hrs != null && hrs <= leg.est * 2 + 0.5) ? hrs : null;
 }
 
 // Query OSRM for driving duration along a chain of waypoints
@@ -2017,7 +2016,7 @@ async function osrmRoute(waypoints) {
     if (data.code === 'Ok' && data.routes && data.routes[0]) {
       const hrs = data.routes[0].duration / 3600;
       const snapped = (data.waypoints || []).some(w => w.distance > OSRM_MAX_SNAP_M);
-      osrmCache[key] = (!snapped && isBelievableDrive(waypoints, hrs)) ? hrs : null;
+      osrmCache[key] = snapped ? null : hrs;
       saveDriveCache();
       return osrmCache[key];
     }
@@ -2512,14 +2511,22 @@ function getDayDriveLegs(dayIdx) {
     const wps = [start, ...stops, end].filter((w, i, all) => !i || osrmKey([w]) !== osrmKey([all[i-1]]));
     if (wps.length < 2) return;
 
-    // Estimate from the catalogue: out to the first stop, between stops, back from the last
+    // Estimate from the catalogue: out to the first stop, between stops, back from the last.
+    // The catalogue figure is from the zone base, so from a camp scale it by distance.
+    const byDistance = (a, b) => haversine(a, b) * 1.4 / 60;
+    const oneWay = (a, point) => {
+      const fromBase = byDistance(base, a.coords);
+      const slowRoad = fromBase > 0 ? Math.min(3, Math.max(1, a.driveFromBase / fromBase)) : 1;
+      return point === base ? Math.max(a.driveFromBase, fromBase) : byDistance(point, a.coords) * slowRoad;
+    };
     let est = 0;
     if (driving.length) {
-      if (!startParked) est += driving[0].driveFromBase;
-      for (let i = 1; i < stops.length; i++) est += haversine(stops[i-1], stops[i]) * 1.4 / 60;
-      if (!endParked) est += driving[driving.length - 1].driveFromBase;
+      const last = driving[driving.length - 1];
+      if (!startParked) est += oneWay(driving[0], start);
+      for (let i = 1; i < stops.length; i++) est += byDistance(stops[i-1], stops[i]);
+      if (!endParked) est += oneWay(last, end);
     } else {
-      est = startParked.driveFromBase;
+      est = oneWay(startParked, end);
     }
     legs.push({ wps, est });
   });
@@ -2546,42 +2553,42 @@ function fetchAllDrives() {
 
 // Local drive hours for a day: the live figure for each leg, or its estimate
 function getLiveDayDrive(dayIdx) {
-  return getDayDriveLegs(dayIdx).reduce((s, l) => s + (osrmCache[osrmKey(l.wps)] ?? l.est), 0);
+  return getDayDriveLegs(dayIdx).reduce((s, l) => s + (liveLegHours(l) ?? l.est), 0);
 }
 function isDayDriveLive(dayIdx) {
   const legs = getDayDriveLegs(dayIdx);
-  return legs.length > 0 && legs.every(l => osrmCache[osrmKey(l.wps)] != null);
+  return legs.length > 0 && legs.every(l => liveLegHours(l) != null);
 }
 
 
 const DRIVE = {
   'CHC':          { 'Castle Hill': 1.25, 'Mt Cook': 4.0, 'Arthurs Pass': 1.75, 'Hanmer': 1.5, 'Wanaka': 5.5, 'Glenorchy': 6.0, 'Mackenzie': 3.25, 'Peel Forest': 2.0},
-  'Castle Hill':  { 'CHC': 1.25, 'Mt Cook': 2.75, 'Arthurs Pass': 0.5, 'Wanaka': 4.25, 'Queenstown': 5.25, 'Glenorchy': 5.75, 'Mackenzie': 2.0, 'Peel Forest': 1.0},
-  'Mt Cook':      { 'CHC': 4.0, 'Castle Hill': 2.75, 'Wanaka': 2.25, 'Queenstown': 3.75, 'Glenorchy': 5.0, 'Te Anau': 5.75, 'Milford': 8.25},
+  'Castle Hill':  { 'CHC': 1.25, 'Mt Cook': 4.5, 'Arthurs Pass': 0.5, 'Wanaka': 4.25, 'Queenstown': 5.25, 'Glenorchy': 5.75, 'Mackenzie': 3.0, 'Peel Forest': 2.0},
+  'Mt Cook':      { 'CHC': 4.0, 'Castle Hill': 4.5, 'Wanaka': 2.25, 'Queenstown': 3.75, 'Glenorchy': 5.0, 'Te Anau': 5.75, 'Milford': 8.25},
   'Wanaka':       { 'Mt Cook': 2.25, 'Glenorchy': 1.5, 'Queenstown': 1.5, 'Te Anau': 3.0, 'Franz Josef': 3.83, 'Milford': 5.5},
-  'Glenorchy':    { 'Wanaka': 1.5, 'Queenstown': 0.75, 'Te Anau': 2.75, 'Routeburn': 0.75, 'Milford': 3.5, 'Bluff': 3.5, 'Stewart Island': 3.75},
-  'Queenstown':   { 'Wanaka': 1.5, 'Glenorchy': 0.75, 'Te Anau': 2.75, 'Bluff': 3.0, 'Mt Cook': 3.75, 'Milford': 3.25, 'Haast': 4.5, 'Dunedin': 3.0 },
-  'Te Anau':      { 'Queenstown': 2.75, 'Wanaka': 3.0, 'Milford': 2.5, 'Bluff': 2.6, 'Glenorchy': 2.75, 'Haast': 5.75, 'Franz Josef': 8.5, 'Dunedin': 3.75 },
-  'Milford':      { 'Te Anau': 2.5, 'Bluff': 5.0, 'Stewart Island': 5.25, 'Haast': 8.25, 'Franz Josef': 11.0, 'Fox Glacier': 7.0},
-  'Bluff':        { 'Te Anau': 2.6, 'Queenstown': 3.0, 'Haast': 6.5, 'Stewart Island': 0.25, 'CHC': 5.5, 'Wanaka': 5.5, 'Franz Josef': 10.25, 'Fox Glacier': 9.75, 'Hokitika': 10.75},
-  'Stewart Island': { 'Bluff': 0.25, 'Te Anau': 2.85, 'Queenstown': 3.25, 'Haast': 6.75, 'Wanaka': 5.75, 'CHC': 5.75, 'Franz Josef': 10.75, 'Fox Glacier': 10.25, 'Hokitika': 11.0, 'Punakaiki': 12.0},
-  'Nelson Lakes':  { 'CHC': 5.0, 'Marahau': 2.5, 'Picton': 2.0, 'Blenheim': 1.5, 'Kaikoura': 3.5, 'Hanmer': 3.5, 'Arthurs Pass': 4.0 },
-  'Blenheim':      { 'CHC': 1.5, 'Kaikoura': 1.5, 'Nelson Lakes': 1.5, 'Picton': 0.5, 'Marahau': 2.75, 'Hanmer': 2.0 },
-  'Picton':        { 'Blenheim': 0.5, 'CHC': 2.0, 'Kaikoura': 2.0, 'Nelson Lakes': 2.0, 'Marahau': 3.5, 'Hanmer': 3.5},
-  'Haast':        { 'Bluff': 6.5, 'Wanaka': 3.83, 'Franz Josef': 1.5, 'Hokitika': 3.25, 'Punakaiki': 4.5, 'Marahau': 8.0},
+  'Glenorchy':    { 'Wanaka': 1.5, 'Queenstown': 0.75, 'Te Anau': 2.75, 'Routeburn': 0.75, 'Milford': 3.5, 'Bluff': 3.5},
+  'Queenstown':   { 'Wanaka': 1.5, 'Glenorchy': 0.75, 'Te Anau': 2.75, 'Bluff': 3.0, 'Mt Cook': 3.75, 'Milford': 3.25, 'Haast': 3.0, 'Dunedin': 3.0 },
+  'Te Anau':      { 'Queenstown': 2.75, 'Wanaka': 3.0, 'Milford': 1.75, 'Bluff': 2.6, 'Glenorchy': 2.75, 'Haast': 5.75, 'Franz Josef': 8.5, 'Dunedin': 3.75 },
+  'Milford':      { 'Te Anau': 1.75, 'Bluff': 5.0, 'Haast': 6.75, 'Franz Josef': 8.75, 'Fox Glacier': 7.0},
+  'Bluff':        { 'Te Anau': 2.6, 'Queenstown': 3.0, 'Haast': 6.5, 'Stewart Island': 0.25, 'CHC': 8.25, 'Wanaka': 4.0, 'Franz Josef': 7.75, 'Fox Glacier': 7.25, 'Hokitika': 10.75},
+  'Stewart Island': { 'Bluff': 0.25 }, // ferry; everywhere else is routed through Bluff
+  'Nelson Lakes':  { 'CHC': 5.0, 'Marahau': 1.75, 'Picton': 2.0, 'Blenheim': 1.5, 'Kaikoura': 3.5, 'Hanmer': 3.5, 'Arthurs Pass': 4.0 },
+  'Blenheim':      { 'CHC': 4.5, 'Kaikoura': 1.5, 'Nelson Lakes': 1.5, 'Picton': 0.5, 'Marahau': 2.75, 'Hanmer': 3.5 },
+  'Picton':        { 'Blenheim': 0.5, 'CHC': 4.75, 'Kaikoura': 2.0, 'Nelson Lakes': 2.0, 'Marahau': 3.5, 'Hanmer': 3.5},
+  'Haast':        { 'Bluff': 6.5, 'Wanaka': 2.0, 'Franz Josef': 1.5, 'Hokitika': 3.25, 'Punakaiki': 4.5, 'Marahau': 8.0},
   'Franz Josef':  { 'Haast': 1.5, 'Wanaka': 3.83, 'Fox Glacier': 0.4, 'Punakaiki': 3.0, 'Hokitika': 1.5, 'Marahau': 5.5, 'Takaka': 6.75},
   'Fox Glacier':  { 'Franz Josef': 0.4, 'Haast': 1.25, 'Punakaiki': 3.25, 'Hokitika': 2.75, 'Marahau': 5.75, 'Takaka': 7.0, 'Nelson Lakes': 6.5},
-  'Hokitika':     { 'Franz Josef': 1.5, 'Punakaiki': 1.25, 'Greymouth': 0.5, 'Marahau': 3.75, 'Takaka': 5.0, 'Nelson Lakes': 4.5, 'Picton': 6.5},
-  'Punakaiki':    { 'Franz Josef': 3.0, 'Hokitika': 1.25, 'Marahau': 2.5, 'Westport': 1.0, 'Takaka': 3.75, 'Nelson Lakes': 3.5, 'Picton': 5.5, 'Blenheim': 5.75},
-  'Marahau':      { 'Punakaiki': 2.5, 'Takaka': 1.25, 'Nelson': 1.0, 'Kaikoura': 4.5, 'Nelson Lakes': 2.5, 'Blenheim': 2.75, 'Picton': 3.5 },
+  'Hokitika':     { 'Franz Josef': 1.5, 'Punakaiki': 1.25, 'Greymouth': 0.5, 'Marahau': 3.75, 'Takaka': 5.0, 'Nelson Lakes': 3.75, 'Picton': 6.5},
+  'Punakaiki':    { 'Franz Josef': 3.0, 'Hokitika': 1.25, 'Marahau': 4.0, 'Westport': 1.0, 'Takaka': 3.75, 'Nelson Lakes': 2.75, 'Picton': 5.5, 'Blenheim': 4.25},
+  'Marahau':      { 'Punakaiki': 4.0, 'Takaka': 1.25, 'Nelson': 1.0, 'Kaikoura': 4.5, 'Nelson Lakes': 1.75, 'Blenheim': 2.75, 'Picton': 3.5 },
   'Takaka':       { 'Marahau': 1.25, 'Nelson': 1.25, 'Nelson Lakes': 2.5, 'Picton': 4.0, 'Blenheim': 3.5, 'Kaikoura': 5.75, 'Hanmer': 5.5},
   'Nelson':       { 'Marahau': 1.0, 'Takaka': 1.25, 'Kaikoura': 3.5 },
-  'Dunedin':      { 'Queenstown': 3.0, 'Wanaka': 3.5, 'Bluff': 3.0, 'Te Anau': 3.75, 'CHC': 3.0, 'Kaikoura': 5.5, 'Timaru': 2.0 },
-  'Kaikoura':     { 'Marahau': 4.5, 'Nelson': 3.5, 'Hanmer': 2.0, 'CHC': 2.5, 'Dunedin': 5.5 },
-  'Hanmer':       { 'Kaikoura': 2.0, 'CHC': 1.5, 'Arthurs Pass': 1.75 },
-  'Arthurs Pass': { 'CHC': 1.75, 'Hanmer': 1.75, 'Castle Hill': 0.5, 'Mt Cook': 3.5, 'Wanaka': 4.5, 'Queenstown': 5.5, 'Glenorchy': 6.0, 'Te Anau': 7.0, 'Mackenzie': 2.5, 'Peel Forest': 1.5},
-  'Mackenzie':    { 'CHC': 3.25, 'Castle Hill': 2.0, 'Arthurs Pass': 2.5, 'Peel Forest': 0.75, 'Mt Cook': 1.25, 'Wanaka': 3.5, 'Glenorchy': 4.5, 'Queenstown': 4.25, 'Te Anau': 6.0 },
-  'Peel Forest':  { 'CHC': 2.0, 'Castle Hill': 1.0, 'Arthurs Pass': 1.5, 'Mackenzie': 0.75, 'Mt Cook': 2.0, 'Wanaka': 4.25, 'Glenorchy': 5.25, 'Queenstown': 5.0, 'Te Anau': 7.75 },
+  'Dunedin':      { 'Queenstown': 3.0, 'Wanaka': 3.5, 'Bluff': 3.0, 'Te Anau': 3.75, 'CHC': 5.25, 'Kaikoura': 7.75, 'Timaru': 2.0 },
+  'Kaikoura':     { 'Marahau': 4.5, 'Nelson': 3.5, 'Hanmer': 2.0, 'CHC': 2.5, 'Dunedin': 7.75 },
+  'Hanmer':       { 'Kaikoura': 2.0, 'CHC': 1.5, 'Arthurs Pass': 3.75 },
+  'Arthurs Pass': { 'CHC': 1.75, 'Hanmer': 3.75, 'Castle Hill': 0.5, 'Mt Cook': 5.0, 'Wanaka': 6.25, 'Queenstown': 5.5, 'Glenorchy': 6.0, 'Te Anau': 7.0, 'Mackenzie': 3.75, 'Peel Forest': 2.75},
+  'Mackenzie':    { 'CHC': 3.25, 'Castle Hill': 3.0, 'Arthurs Pass': 3.75, 'Peel Forest': 1.75, 'Mt Cook': 1.25, 'Wanaka': 2.75, 'Glenorchy': 4.5, 'Queenstown': 3.5, 'Te Anau': 6.0 },
+  'Peel Forest':  { 'CHC': 2.0, 'Castle Hill': 2.0, 'Arthurs Pass': 2.75, 'Mackenzie': 1.75, 'Mt Cook': 3.0, 'Wanaka': 4.25, 'Glenorchy': 5.25, 'Queenstown': 5.0, 'Te Anau': 7.75 },
 };
 
 // Extra drive times (hours, zone-to-zone). Wellington ↔ Picton is the Cook Strait
