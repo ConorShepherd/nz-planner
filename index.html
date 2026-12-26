@@ -2386,8 +2386,8 @@ function getEffectiveCampIdx(dayIdx) {
     const sites = getDayCampOptions(dayIdx);
     if (!sites.length) return 0;
     if (state.selectedCamp[dayId] < sites.length) return state.selectedCamp[dayId];
-    // Out of range — fall through to default
-    delete state.selectedCamp[dayId];
+    // Out of range: show the default, but keep the choice. An older copy of the app may
+    // not have that campsite yet, and must not remove it from the shared plan.
   }
   return getDefaultCampIdx(dayIdx);
 }
