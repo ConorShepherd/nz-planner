@@ -139,8 +139,9 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - During the trip the app opens on today's card (NZ time) with the other days closed; `📅 Today` in the header jumps back to it
 
 ### Google Maps Links
-- Each open activity and the chosen campsite has `🧭 Directions`; points in `ROUGH_POINTS` (over 500 m from a road) and custom activities get `📍 Find on Google Maps`, a search by name
-- When adding a place that is off the road network, add its id (or campsite name) to `ROUGH_POINTS`
+- Each open activity and the chosen campsite has `🧭 Directions`; campsites in `ROUGH_POINTS` (over 500 m from a road) and custom activities get `📍 Find on Google Maps`, a search by name
+- An activity's `coords` is where you park: trailhead, car park, ferry terminal or tour check-in, never the summit, hut or island. Days part-way along a track use the place the van is left. Set `driveFromBase` to match
+- When adding a campsite that is off the road network, add its name to `ROUGH_POINTS`
 
 ### Activity Catalogue — 217 activities across 49 zones
 - 120 North Island, 97 South Island (incl. the ferry item)
@@ -331,16 +332,16 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Zone | # | Activity IDs |
 |---|---|---|
 | Picton | 1 | `ni-ferry`² (Cook Strait crossing) |
-| Marlborough Sounds | 4 | `queen-charlotte-day`, `tirohanga-picton`, `qc-sound-kayak`, `qct-ridge-torea-anakiwa` |
+| Marlborough Sounds | 5 | `queen-charlotte-day`, `tirohanga-picton`, `qc-sound-kayak`, `qct-ridge-torea-anakiwa`, `pelorus-bridge` |
 | Marahau | 2 | `at-kayak`, `at-walk` |
 | Takaka | 11 | `paynes-ford`¹, `golden-bay`, `wharariki-beach`, `cape-farewell-horses`, `farewell-spit`, `abel-tasman-north-kayak`, `tablelands-kahurangi`¹, `mt-arthur-summit`¹, `si-pupu-springs`, `si-rawhiti-cave`, `si-totaranui` |
 | Heaphy | 4 | `si-heaphy-1`², `si-heaphy-2`, `si-heaphy-3`, `si-heaphy-4` |
-| Nelson Lakes | 6 | `mt-robert-circuit`, `st-arnaud-range`¹, `lake-rotoiti-circuit`, `robert-ridge-angelus`¹, `travers-valley`, `pelorus-bridge` |
+| Nelson Lakes | 5 | `mt-robert-circuit`, `st-arnaud-range`¹, `lake-rotoiti-circuit`, `robert-ridge-angelus`¹, `travers-valley` |
 | Karamea | 2 | `si-scotts-beach`, `si-oparara`³ |
 | Westport | 4 | `si-charming-creek`, `si-cape-foulwind`, `si-denniston`, `si-ogr-lyell`¹ |
 | Punakaiki | 3 | `paparoa`, `pororari-gorge`, `si-paparoa-gw`¹² |
 | Hokitika | 4 | `mt-brown-1`¹, `mt-brown-2`, `hokitika-gorge`, `si-wilderness-trail` |
-| Franz Josef | 5 | `glaciers`, `fox-peak`¹, `alex-knob`¹, `okarito-kayak`, `okarito-kiwi` |
+| Franz Josef | 4 | `glaciers`, `alex-knob`¹, `okarito-kayak`, `okarito-kiwi` |
 | Fox Glacier | 1 | `fox-chancellor`¹ |
 | Haast | 3 | `haast-pass`, `wellcome-flat-1`, `wellcome-flat-2` |
 | Wanaka | 7 | `hospital-flat`¹ (×2 — see Known Issues), `roys-peak`¹, `rob-roy`, `brewster`¹, `rest-wanaka`, `isthmus-peak`¹ |
@@ -350,7 +351,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Stewart Island | 3 | `ulva`, `rakiura`, `kiwi` |
 | Dunedin | 2 | `sandfly-bay-penguins`, `moeraki-boulders` |
 | Mt Cook | 6 | `hooker`, `mueller`¹, `sebastopol`, `mt-wakefield`¹, `upper-hopkins`, `upper-hopkins-2` |
-| Mackenzie | 3 | `tekapo-stargazing`, `tekapo-lake-alexandrina`, `lake-pukaki` |
+| Mackenzie | 4 | `fox-peak`¹, `tekapo-stargazing`, `tekapo-lake-alexandrina`, `lake-pukaki` |
 | Peel Forest | 1 | `peel-forest` |
 | Lewis Pass | 3 | `si-lake-daniell`, `si-maruia-springs`, `si-st-james`¹ |
 | Hanmer | 1 | `hanmer` |
@@ -371,7 +372,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 ## Recipe for Adding Activities
 
 ```javascript
-{ id: 'ni-unique-id', coords: [-lat, lng], name: 'Display Name',
+{ id: 'ni-unique-id', coords: [-lat, lng] /* where you park, not the summit */, name: 'Display Name',
   zone: 'Zone Name', baseZone: 'Zone Name',   // ASCII, must exist in BASE_COORDS / DRIVE
   types: ['hike'],                             // hike, climb, paddle, run, bike, wildlife, scenic, soak
   dist: 10, gain: 400, actHrs: 4,
@@ -478,7 +479,7 @@ Original South Island pairs are in the `DRIVE` object; new pairs are added in `a
 
 ## Known Issues
 
-- `hospital-flat` is defined twice in the Wanaka block (different coords) — `getAct()` returns the first, and the sheet lists it twice
+- `hospital-flat` is defined twice in the Wanaka block (same car park, different notes) — `getAct()` returns the first, and the sheet lists it twice
 - `lockedDays` is still written to `tripConfig` by the wizard but no longer used
 
 ---
