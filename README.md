@@ -27,7 +27,7 @@
 - **Live (main):** https://conorshepherd.github.io/nz-planner/
 - **Dev branch:** https://conorshepherd.github.io/nz-planner/dev/
 - **Branch convention:** `dev` = in-progress, `main` = stable/shareable
-- **File:** always `index.html` at repo root
+- **Files:** `index.html` and `sw.js` (offline copy of the app) at repo root
 - **Claude Code handoff:** "Push the latest planner as index.html to the dev branch" / "Merge dev into main and push"
 
 ---
@@ -84,7 +84,6 @@ npx --yes markuplint index.html
   scheduled:        { 'day-N': ['activity-id', ...] },
   driveEve:         { 'day-N': true },
   selectedCamp:     { 'day-N': campIndex },
-  expandedDays:     ['day-0', ...],
   customActivities: [...],
   userNotes:        { activityId: 'text' },
   booked:           { activityId: true },   // NEW — book-ahead checklist ticks (synced)
@@ -99,6 +98,8 @@ The v2 planner uses **separate keys** so it never overwrites the March South Isl
 |---|---|
 | `nz-planner-v2-code` | Saved sync passcode (was `nz-planner-code`) |
 | `nz-planner-v2-configured` | Setup wizard completed flag (was `nz-planner-configured`) |
+| `nz-planner-v2-plan` | Copy of the plan on this phone, plus the shared version it was based on |
+| `nz-planner-v2-drives` | Live drive times already looked up |
 
 All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage errors.
 
@@ -165,7 +166,7 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 | Component | Source |
 |---|---|
 | Transit drive | `getDrive()` — DRIVE table, then shortest path through the table, then haversine fallback |
-| Local drive | OSRM live (sleep start → activity coords → sleep end); fallback: max driveFromBase × 2 |
+| Local drive | OSRM live, one leg per zone (last night's camp or zone base → activities → tonight's camp or zone base); fallback: `driveFromBase` out and back. The drive between zones is only ever in Transit / Evening drive. Answers are ignored if a point is >1 km from a road or the time is more than 2× the estimate + 0.5 h. After a hut night the van is at the trailhead |
 | Evening drive | Transit for next day's zone if driveEve toggled |
 | Activity hours | Sum of actHrs |
 | **Hard day** | gain >800 m OR total hours **>10** |
@@ -230,9 +231,10 @@ Island days: each day is N, S or X (crossing). Empty days take the island you're
 
 ### Real-Time Sync
 - 4-letter passcode (24-char alphabet, no I/O)
-- Poll: every 3 s; save: debounced 800 ms
-- Conflict: last-write-wins; self-writes ignored via deviceId check
-- Auto-reconnect from localStorage on load; saves blocked until reconnect completes
+- Every change is kept on the phone first (`nz-planner-v2-plan`), then sent 800 ms after the last change; polls every 3 s and when signal returns
+- Edits are merged with the shared plan item by item, and a save only goes through if nobody saved in between (`updated_at` check). Same item changed on both phones: the phone saving last wins. Same day changed on both: both sets of additions and removals are kept
+- With no signal the plan opens from the phone and the pill says "Offline"; `sw.js` keeps the app itself
+- Which days are expanded is per phone and not synced
 - Loading remote state also refreshes the header title (start/end island)
 
 ### Route Map
@@ -429,29 +431,30 @@ Original South Island pairs are in the `DRIVE` object; new pairs are added in `a
 | CHC | Castle Hill | 1.25 |
 | CHC | Arthurs Pass | 1.75 |
 | CHC | Hanmer | 1.50 |
-| Castle Hill | Mt Cook | 2.75 |
+| Castle Hill | Mt Cook | 4.50 |
 | Castle Hill | Arthurs Pass | 0.50 |
 | Mt Cook | Wanaka | 2.25 |
 | Wanaka | Glenorchy | 1.50 |
 | Wanaka | Franz Josef | 3.83 |
 | Glenorchy | Te Anau | 2.75 |
-| Te Anau | Milford | 2.50 |
+| Te Anau | Milford | 1.75 |
 | Te Anau | Bluff | 2.60 |
 | Bluff | Stewart Island (ferry) | 0.25 |
 | Bluff | Haast | 6.50 |
 | Haast | Franz Josef | 1.50 |
 | Franz Josef | Fox Glacier | 0.40 |
 | Franz Josef | Punakaiki | 3.00 |
-| Punakaiki | Marahau | 2.50 |
+| Punakaiki | Marahau | 4.00 |
 | Marahau | Kaikoura | 4.50 |
 | Kaikoura | Hanmer | 2.00 |
 | Hanmer | CHC | 1.50 |
 | Nelson Lakes | CHC | 5.00 |
-| Nelson Lakes | Marahau | 2.50 |
+| Nelson Lakes | Marahau | 1.75 |
 | Nelson Lakes | Picton | 2.00 |
-| Blenheim | CHC | 1.50 |
+| Blenheim | CHC | 4.50 |
 | Picton | Blenheim | 0.50 |
 | Mackenzie | Mt Cook | 1.25 |
+| Haast | Wanaka | 2.00 |
 | Peel Forest | CHC | 2.00 |
 | Takaka | Heaphy | 1.00 |
 | Heaphy | Karamea | 0.25 (walk-in zone — not a through-route) |
