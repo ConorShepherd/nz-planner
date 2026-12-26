@@ -1974,11 +1974,29 @@ const BASE_COORDS = {
 // ═══════════════════════════════════════════════════════
 // OSRM LIVE DRIVE TIME CACHE + LOOKUP
 // ═══════════════════════════════════════════════════════
-const osrmCache = {}; // key -> hours
+const LS_DRIVE_KEY = 'nz-planner-v2-drives';
+const osrmCache = {}; // key -> hours, or null when the router gave no believable answer
+const osrmFailedAt = {}; // key -> ms timestamp of the last failed request
+const OSRM_RETRY_MS = 60000;
+// Keep results on the phone so they still show with no signal
+try { Object.assign(osrmCache, JSON.parse(localStorage.getItem(LS_DRIVE_KEY) || '{}')); } catch(e) {}
+function saveDriveCache() {
+  try { localStorage.setItem(LS_DRIVE_KEY, JSON.stringify(osrmCache)); } catch(e) {}
+}
 
 // Build a cache key from an ordered list of [lat,lng] waypoints
 function osrmKey(waypoints) {
   return waypoints.map(w => w[0].toFixed(4) + ',' + w[1].toFixed(4)).join('|');
+}
+
+// A point off the road network (a hut, a summit, an island) gets snapped to whatever
+// road is nearest, which can be in the next valley and hours away. Reject a route
+// that is far slower than the distance between the points could explain.
+const OSRM_MAX_SNAP_M = 5000;
+function isBelievableDrive(waypoints, hrs) {
+  let km = 0;
+  for (let i = 1; i < waypoints.length; i++) km += haversine(waypoints[i-1], waypoints[i]);
+  return hrs <= 0.75 + km / 20;
 }
 
 // Query OSRM for driving duration along a chain of waypoints
@@ -1987,6 +2005,7 @@ async function osrmRoute(waypoints) {
   if (waypoints.length < 2) return 0;
   const key = osrmKey(waypoints);
   if (osrmCache[key] !== undefined) return osrmCache[key];
+  if (Date.now() - (osrmFailedAt[key] || 0) < OSRM_RETRY_MS) return null;
 
   // OSRM expects lng,lat order
   const coords = waypoints.map(w => `${w[1]},${w[0]}`).join(';');
@@ -1997,11 +2016,13 @@ async function osrmRoute(waypoints) {
     const data = await res.json();
     if (data.code === 'Ok' && data.routes && data.routes[0]) {
       const hrs = data.routes[0].duration / 3600;
-      osrmCache[key] = hrs;
-      return hrs;
+      const snapped = (data.waypoints || []).some(w => w.distance > OSRM_MAX_SNAP_M);
+      osrmCache[key] = (!snapped && isBelievableDrive(waypoints, hrs)) ? hrs : null;
+      saveDriveCache();
+      return osrmCache[key];
     }
   } catch(e) {}
-  osrmCache[key] = null;
+  osrmFailedAt[key] = Date.now(); // no signal or router busy: try again later
   return null;
 }
 
@@ -2342,12 +2363,16 @@ function getDefaultCampIdx(dayIdx) {
     const hi = sites.findIndex(s => s.name.toLowerCase().includes(hint.toLowerCase()));
     if (hi >= 0) return hi;
   }
-  // Find closest site to last activity coords
-  const lastCoords = acts[acts.length-1].coords;
+  // Find closest site to last activity coords. A hut only makes sense part-way through
+  // a multi-day track, so after a day walk or the walk out, pick somewhere you can drive to.
+  const last = acts[acts.length-1];
+  const lastCoords = last.coords;
   if (!lastCoords) return 0;
+  const staysOnTrack = last.multiDay && last.multiDayPart < last.multiDayTotal;
+  const allWalkIn = sites.every(isWalkIn);
   let best = 0, bestDist = Infinity;
   sites.forEach((s, i) => {
-    if (!s.coords) return;
+    if (!s.coords || (!staysOnTrack && !allWalkIn && isWalkIn(s))) return;
     const d = haversine(lastCoords, s.coords);
     if (d < bestDist) { bestDist = d; best = i; }
   });
@@ -2358,11 +2383,9 @@ function getDefaultCampIdx(dayIdx) {
 function getEffectiveCampIdx(dayIdx) {
   const dayId = `day-${dayIdx}`;
   if (state.selectedCamp[dayId] !== undefined) {
-    // Validate: if self-contained changed, selected idx may now be out of range
-    const acts = getDayActs(dayId);
-    if (!acts.length) return 0;
-    const zone = acts[acts.length-1].baseZone;
-    const sites = getZoneCampsites(zone);
+    // Validate against the list the choice was made from (tonight's zone)
+    const sites = getDayCampOptions(dayIdx);
+    if (!sites.length) return 0;
     if (state.selectedCamp[dayId] < sites.length) return state.selectedCamp[dayId];
     // Out of range — fall through to default
     delete state.selectedCamp[dayId];
@@ -2401,156 +2424,133 @@ function getDayCampOptions(dayIdx) {
   return getZoneCampsites(zone);
 }
 
-// Returns the camp for a day based purely on that day's activity zone,
-// ignoring any driveEve adjustment to the next day's zone.
-// Used by getSleepCoords so that sleep-START coords are always in the
-// activity zone (where you woke up), not the zone you drove to that evening.
-function getDayCampActivityZone(dayIdx) {
+// Huts and walk-in camps have no road: the van stays at the trailhead.
+function isWalkIn(camp) {
+  return !!camp && (camp.type === 'hut' || /walk-in/i.test(camp.name));
+}
+
+// Where the van is parked overnight after dayIdx when you sleep at a walk-in hut or camp.
+// Returns the trailhead activity, or null when you sleep beside the van.
+function getParkedAct(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
-  if (!acts.length) return null;
-  const zone = acts[acts.length-1].baseZone;
-  const sites = getZoneCampsites(zone);
-  if (!sites.length) return null;
-  const idx = getEffectiveCampIdx(dayIdx);
-  return sites[idx] || sites[0];
-}
-
-function getSleepCoords(dayIdx) {
-  // Returns where we slept the night before dayIdx — i.e. the start point
-  // for any local driving on dayIdx. This is SEPARATE from transit driving
-  // (zone-to-zone), which getTransitDrive() handles independently.
-  //
-  // Rules:
-  // 1. If driveEve is set: drove to today's zone last night, slept at today's base.
-  // 2. Same zone as previous day: slept at last activity's coords (trailhead camp etc.)
-  // 3. Different zone, no driveEve: arrived this morning via transit, so local driving
-  //    starts from today's base camp (OSRM only covers today's local leg, not transit).
-  //
-  // NB: always uses activity-zone camp coords (getDayCampActivityZone), never the
-  // driveEve-adjusted camp, because sleep-START is where you woke up that morning.
-
-  const todayActs = getDayActs(`day-${dayIdx}`);
-  if (!todayActs.length) return null;
-  const todayBaseZone = todayActs[0].baseZone;
-  const todayBase = BASE_COORDS[todayBaseZone];
-
-  // Rule 1: drove here last night
-  if (state.driveEve[`day-${dayIdx}`]) return todayBase;
-
-  // Find previous day with activities
-  for (let i = dayIdx - 1; i >= 0; i--) {
-    const prevActs = getDayActs(`day-${i}`);
-    if (prevActs.length) {
-      const prevBaseZone = prevActs[prevActs.length - 1].baseZone;
-      // Rule 2: same zone — use activity-zone camp coords from previous day
-      if (prevBaseZone === todayBaseZone) {
-        const prevCamp = getDayCampActivityZone(i);
-        if (prevCamp && prevCamp.coords) return prevCamp.coords;
-        const lastAct = prevActs[prevActs.length - 1];
-        return lastAct.coords || todayBase;
-      }
-      // Rule 3: different zone, transit this morning — start from today's activity-zone camp
-      // (most accurate — e.g. Cascade Creek is 1h closer than Te Anau town)
-      const todayCamp = getDayCampActivityZone(dayIdx);
-      return (todayCamp && todayCamp.coords) ? todayCamp.coords : todayBase;
+  if (!acts.length || state.driveEve[`day-${dayIdx + 1}`]) return null;
+  if (!isWalkIn(getDayCamp(dayIdx))) return null;
+  const group = acts[acts.length - 1].multiDayGroup;
+  for (let i = dayIdx; i >= 0; i--) {
+    const dayActs = getDayActs(`day-${i}`);
+    for (let j = dayActs.length - 1; j >= 0; j--) {
+      const a = dayActs[j];
+      if ((!group || a.multiDayGroup === group) && (a.driveFromBase || 0) > 0 && a.coords) return a;
     }
+    if (!group || !dayActs.some(a => a.multiDayGroup === group)) return null;
   }
-  return todayBase;
+  return null;
 }
 
-// Returns an array of waypoint arrays -- one per driving activity.
-// Each is an independent out-and-back: [camp, activity, returnPoint].
-// Activities are modelled as independent trips because they typically radiate
-// from camp in different directions (e.g. Rob Roy and Brewster from Wanaka).
-// Chaining act1->act2 overestimates drive time by routing through trailheads
-// instead of via the campsite road network.
+// Local driving for a day, as a list of legs: { wps: [[lat,lng], ...], est: hours }.
 //
-// driveEve: if tomorrow's transit is floated to tonight, the last activity's
-// return point becomes tomorrow's base (driver heads straight on from trailhead).
-// Returns a single waypoint array for the day: [sleepStart, act1, act2, ..., sleepEnd]
-// OSRM routes this as one continuous trip, which correctly handles co-located activities
-// (e.g. Glowworm Caves + Gertrude Saddle both near Milford — one drive there and back,
-// not two independent out-and-backs which would double-count the Queenstown→Milford leg).
-// Returns [] if no driving activities exist for the day.
-function getDayWaypointSets(dayIdx) {
+// The zone-to-zone table (getTransitDrive / getEveningDrive) already covers driving from
+// one zone's base to the next, so each leg here stays inside ONE zone. Otherwise the long
+// drive between zones is counted twice.
+//   - First zone of the day: starts where the van spent the night if that was in this
+//     zone, or at the zone base if you drove in today or last evening.
+//   - Last zone of the day: ends at tonight's camp, or at the zone base when tonight's
+//     evening drive leaves from there.
+//   - Sleeping at a walk-in hut leaves the van at the trailhead, so the drive back is
+//     counted on the day you walk out.
+function getDayDriveLegs(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return [];
+  const legs = [];
 
-  const drivingActs = acts.filter(a => (a.driveFromBase || 0) > 0 && a.coords);
-  if (!drivingActs.length) return [];
+  let prevIdx = dayIdx - 1;
+  while (prevIdx >= 0 && !getDayActs(`day-${prevIdx}`).length) prevIdx--;
+  const prevActs = prevIdx >= 0 ? getDayActs(`day-${prevIdx}`) : [];
+  const prevZone = prevActs.length ? prevActs[prevActs.length - 1].baseZone : null;
+  const parkedPrev = prevIdx >= 0 ? getParkedAct(prevIdx) : null;
+  const parkedTonight = getParkedAct(dayIdx);
+  const evening = !!state.driveEve[`day-${dayIdx + 1}`];
 
-  const sleepStart = getSleepCoords(dayIdx);
-  if (!sleepStart) return [];
-
-  const nextDayId = `day-${dayIdx + 1}`;
-  let sleepEnd = sleepStart;
-  if (state.driveEve[nextDayId]) {
-    const nextActs = getDayActs(nextDayId);
-    if (nextActs.length) sleepEnd = BASE_COORDS[nextActs[0].baseZone] || sleepStart;
+  // Walked out and moving straight on: drive from the trailhead back to that zone's base
+  if (parkedPrev && prevZone !== acts[0].baseZone && BASE_COORDS[prevZone]) {
+    legs.push({ wps: [parkedPrev.coords, BASE_COORDS[prevZone]], est: parkedPrev.driveFromBase });
   }
 
-  // Single chain: camp → act1 → act2 → … → camp (or next zone if driveEve)
-  return [[sleepStart, ...drivingActs.map(a => a.coords), sleepEnd]];
+  // Split the day into runs of activities in the same zone
+  const runs = [];
+  for (const a of acts) {
+    const last = runs[runs.length - 1];
+    if (last && last.zone === a.baseZone) last.acts.push(a);
+    else runs.push({ zone: a.baseZone, acts: [a] });
+  }
+
+  runs.forEach((run, r) => {
+    const base = BASE_COORDS[run.zone];
+    if (!base) return;
+    const isFirst = r === 0, isLast = r === runs.length - 1;
+    const driving = run.acts.filter(a => (a.driveFromBase || 0) > 0 && a.coords);
+
+    let start = base, startParked = null;
+    if (isFirst && prevZone === run.zone && !state.driveEve[`day-${dayIdx}`]) {
+      const camp = getDayCamp(prevIdx);
+      if (parkedPrev) { startParked = parkedPrev; start = parkedPrev.coords; }
+      else if (camp && camp.coords && !isWalkIn(camp)) start = camp.coords;
+    }
+
+    let end = base, endParked = null;
+    if (isLast && !evening) {
+      const camp = getDayCamp(dayIdx);
+      if (parkedTonight) endParked = parkedTonight;
+      else if (camp && camp.coords && !isWalkIn(camp)) end = camp.coords;
+    }
+
+    const stops = driving.map(a => a.coords);
+    if (startParked && endParked && !stops.length) return; // van doesn't move
+    if (!startParked && !stops.length) return;             // nothing to drive to
+    if (endParked) end = endParked.coords;
+
+    const wps = [start, ...stops, end].filter((w, i, all) => !i || osrmKey([w]) !== osrmKey([all[i-1]]));
+    if (wps.length < 2) return;
+
+    // Estimate from the catalogue: out to the first stop, between stops, back from the last
+    let est = 0;
+    if (driving.length) {
+      if (!startParked) est += driving[0].driveFromBase;
+      for (let i = 1; i < stops.length; i++) est += haversine(stops[i-1], stops[i]) * 1.4 / 60;
+      if (!endParked) est += driving[driving.length - 1].driveFromBase;
+    } else {
+      est = startParked.driveFromBase;
+    }
+    legs.push({ wps, est });
+  });
+  return legs;
 }
 
-// Flat waypoint list (convenience alias — same as the single set above).
-function getDayWaypoints(dayIdx) {
-  const sets = getDayWaypointSets(dayIdx);
-  return sets.length ? sets[0] : null;
-}
-
-// Per-day cache of the last known good OSRM result.
-// Kept separately from osrmCache (which is keyed by waypoints) so that when
-// activities change and the waypoint key changes, we can show the previous
-// live value while the new fetch is in flight, rather than dropping to the
-// driveFromBase fallback and showing a jarring jump.
-// Per-day last-known OSRM result. Survives waypoint-key changes so we show
-// a sane value while a fresh fetch is in flight (avoids fallback flicker).
-const osrmLastKnown = {}; // dayIdx -> hours
-
-// Trigger async OSRM lookups for a day -- one per driving activity -- and re-render.
-// Independent per-activity fetches means each result is cached and reusable across
-// different day compositions (e.g. Rob Roy alone reuses its cached result when Brewster
-// is added later -- only Brewster needs a fresh fetch).
+// Look up a day's legs with OSRM one at a time (the public server limits how fast you
+// can ask), then refresh that day's numbers.
+let osrmQueue = Promise.resolve();
 const osrmPending = new Set();
-async function fetchDayDrive(dayIdx) {
-  const key = `day-${dayIdx}`;
-  if (osrmPending.has(key)) return;
-  const sets = getDayWaypointSets(dayIdx);
-  if (!sets.length) return;
-  const missing = sets.filter(wp => osrmCache[osrmKey(wp)] === undefined);
-  if (!missing.length) return;
-  osrmPending.add(key);
-  await Promise.all(missing.map(wp => osrmRoute(wp)));
-  osrmPending.delete(key);
-  // Only update lastKnown if at least one result succeeded (non-null).
-  // A full-null result (OSRM offline) must not overwrite a valid previous value.
-  const anySuccess = sets.some(wp => osrmCache[osrmKey(wp)] != null);
-  if (anySuccess) {
-    osrmLastKnown[dayIdx] = sets.reduce((s, wp) => s + (osrmCache[osrmKey(wp)] ?? 0), 0);
-  }
-  renderDayEffort(dayIdx);
+function fetchDayDrive(dayIdx) {
+  if (osrmPending.has(dayIdx)) return;
+  if (!getDayDriveLegs(dayIdx).some(l => osrmCache[osrmKey(l.wps)] === undefined)) return;
+  osrmPending.add(dayIdx);
+  osrmQueue = osrmQueue.then(async () => {
+    osrmPending.delete(dayIdx);
+    for (const leg of getDayDriveLegs(dayIdx)) await osrmRoute(leg.wps);
+    renderDayEffort(dayIdx);
+  }).catch(() => {});
+}
+function fetchAllDrives() {
+  for (let i = 0; i < tripConfig.numDays; i++) if (getDayActs(`day-${i}`).length) fetchDayDrive(i);
 }
 
-// Get live local drive hours for a day -- sum of per-activity OSRM round-trips.
-// Falls back to last-known while a fresh fetch is in flight, then to driveFromBase estimate.
+// Local drive hours for a day: the live figure for each leg, or its estimate
 function getLiveDayDrive(dayIdx) {
-  const sets = getDayWaypointSets(dayIdx);
-  if (!sets.length) return 0;
-  // "allCached" means every set has a non-null (successful) OSRM result
-  const allCached = sets.every(wp => osrmCache[osrmKey(wp)] != null);
-  if (allCached) {
-    const total = sets.reduce((s, wp) => s + osrmCache[osrmKey(wp)], 0);
-    osrmLastKnown[dayIdx] = total; // keep last-known fresh
-    return total;
-  }
-  // Some results pending or failed — use last-known if available
-  if (osrmLastKnown[dayIdx] != null) return osrmLastKnown[dayIdx];
-  // No OSRM data at all yet — driveFromBase estimate (sum, not max)
-  const acts = getDayActs(`day-${dayIdx}`);
-  const estimate = acts.filter(a => (a.driveFromBase||0) > 0)
-                       .reduce((s, a) => s + a.driveFromBase * 2, 0);
-  return estimate;
+  return getDayDriveLegs(dayIdx).reduce((s, l) => s + (osrmCache[osrmKey(l.wps)] ?? l.est), 0);
+}
+function isDayDriveLive(dayIdx) {
+  const legs = getDayDriveLegs(dayIdx);
+  return legs.length > 0 && legs.every(l => osrmCache[osrmKey(l.wps)] != null);
 }
 
 
@@ -3380,7 +3380,7 @@ function renderBookCard() {
     const k = cb.dataset.bookKey;
     if (cb.checked) state.booked[k] = true; else delete state.booked[k];
     renderBookCard(); renderTripSummary();
-    if (typeof debouncedSave === 'function' && sync.initialised) debouncedSave();
+    debouncedSave();
   }));
 }
 
@@ -3638,7 +3638,7 @@ function renderDays(){
     if(hasActs || eveDrive > 0 || isFly){
       html+=`<div class="day-effort-row">
         ${transit>0?`<div class="effort-chip drive">${dayCrossesStrait(i)?'⛴':'🚗'} ${transit.toFixed(1)}h transit${dayCrossesStrait(i)?' incl. ferry':''}</div>`:''}
-        ${getLocalDrive(i)>0?`<div class="effort-chip drive">🚗 ${getLocalDrive(i).toFixed(1)}h local${(()=>{const sets=getDayWaypointSets(i);return sets.length&&sets.some(wp=>osrmCache[osrmKey(wp)]!=null)?' <span style=\"font-size:8px;opacity:0.6\">live</span>':''})()}</div>`:''}
+        ${getLocalDrive(i)>0?`<div class="effort-chip drive">🚗 ${getLocalDrive(i).toFixed(1)}h local${isDayDriveLive(i)?' <span style="font-size:8px;opacity:0.6">live</span>':''}</div>`:''}
         ${actH>0?`<div class="effort-chip hike">⛰ ${actH.toFixed(1)}h activity</div>`:''}
         ${gain>0?`<div class="effort-chip hike">↑${gain}m gain</div>`:''}
         ${eveDrive>0?`<div class="effort-chip drive eve-drive">🚗 ${eveDrive.toFixed(1)}h drive to ${eveLbl} (eve)</div>`:''}
@@ -3721,19 +3721,11 @@ function renderDays(){
       const dayId = btn.dataset.day;
       const campIdx = parseInt(btn.dataset.camp);
       state.selectedCamp[dayId] = campIdx;
-      // Invalidate OSRM cache for this day and adjacent days (sleep point changed)
-      const dIdx = parseInt(dayId.replace('day-',''));
-      [dIdx-1, dIdx, dIdx+1].forEach(idx => {
-        if(idx >= 0) {
-          getDayWaypointSets(idx).forEach(wp => delete osrmCache[osrmKey(wp)]);
-          delete osrmLastKnown[idx]; // clear last-known so stale sleep-point result isn't reused
-        }
-      });
       renderAll();
-      // Re-fetch OSRM for affected days
-      [dIdx, dIdx+1].forEach(idx => {
-        if(idx >= 0 && getDayActs(`day-${idx}`).length) fetchDayDrive(idx);
-      });
+      // The sleep point changed, so look up this day and the next again
+      const dIdx = parseInt(dayId.replace('day-',''));
+      fetchDayDrive(dIdx);
+      fetchDayDrive(dIdx + 1);
     });
   });
 
@@ -3787,7 +3779,7 @@ function renderDays(){
       state.userNotes[id]=ta.value;
       clearTimeout(noteTimer);
       noteTimer=setTimeout(()=>{
-        if(sync.initialised && typeof debouncedSave==='function') debouncedSave();
+        debouncedSave();
       }, 600);
     });
     // Prevent tap-to-collapse firing when clicking inside textarea
@@ -3823,7 +3815,7 @@ function renderDayEffort(dayIdx) {
   if (!effortRow) return;
   effortRow.innerHTML = `
     ${transit>0?`<div class="effort-chip drive">${dayCrossesStrait(i)?'⛴':'🚗'} ${transit.toFixed(1)}h transit${dayCrossesStrait(i)?' incl. ferry':''}</div>`:''}
-    ${localDrive>0?`<div class="effort-chip drive">🚗 ${localDrive.toFixed(1)}h local <span style="font-size:8px;opacity:0.6">live</span></div>`:''}
+    ${localDrive>0?`<div class="effort-chip drive">🚗 ${localDrive.toFixed(1)}h local${isDayDriveLive(i)?' <span style="font-size:8px;opacity:0.6">live</span>':''}</div>`:''}
     ${actH>0?`<div class="effort-chip hike">⛰ ${actH.toFixed(1)}h activity</div>`:''}
     ${gain>0?`<div class="effort-chip hike">↑${gain}m gain</div>`:''}
     ${eveDrive>0?`<div class="effort-chip drive eve-drive">🚗 ${eveDrive.toFixed(1)}h drive to ${eveLbl} (eve)</div>`:''}
@@ -3845,7 +3837,7 @@ function renderAll(){
   renderDays();
   renderSheet();
   if (mapInitialised) renderMap();
-  if (typeof debouncedSave === 'function' && sync.initialised) debouncedSave();
+  debouncedSave();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -4041,7 +4033,7 @@ function renderSheet(){
       noteTimer=setTimeout(()=>{
         const saved=document.getElementById(`note-saved-${id}`);
         if(saved){ saved.textContent='✓ saved'; setTimeout(()=>{ if(saved) saved.textContent=''; },1500); }
-        if(sync.initialised && typeof debouncedSave==='function') debouncedSave();
+        debouncedSave();
       },600);
     });
   });
@@ -4189,17 +4181,22 @@ const SB_JWT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 // Separate keys from the March South Island plan so the two never overwrite each other
 const LS_CODE_KEY = 'nz-planner-v2-code';
 const LS_CONFIG_KEY = 'nz-planner-v2-configured';
+const LS_PLAN_KEY = 'nz-planner-v2-plan'; // copy of the plan on this phone, for no signal
 function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function lsSet(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
 function lsDel(k){ try { localStorage.removeItem(k); } catch(e){} }
 
+// How saving works:
+//   - Every change is written to this phone straight away (LS_PLAN_KEY), with or without signal.
+//   - `sync.base` is the shared plan as this phone last saw it. Comparing it with what is on
+//     screen shows what changed here; comparing it with the server shows what changed there.
+//   - syncNow() merges the two and only writes if nobody saved in between, so an old or
+//     empty screen can never replace the shared plan.
 const sync = {
   code: null,
   pollInterval: null,
-  lastSaved: null,
-  lastLoaded: null,
-  saving: false,
-  initialised: false,  // true once we've either pulled remote state or confirmed no code
+  base: null,       // shared plan as last seen on the server
+  busy: false,
   deviceId: Math.random().toString(36).slice(2,8),
 };
 
@@ -4220,7 +4217,7 @@ function generateCode() {
 
 async function createPlan() {
   const code = generateCode();
-  const planState = getSerializableState();
+  const planState = clonePlan(getSerializableState());
   document.getElementById('create-status').textContent = 'Creating...';
 
   try {
@@ -4244,9 +4241,9 @@ async function createPlan() {
     }
 
     sync.code = code;
-    sync.lastSaved = JSON.stringify(planState);
-    sync.initialised = true;
+    sync.base = planState;
     lsSet(LS_CODE_KEY, code);
+    savePlanLocally();
     document.getElementById('created-code').textContent = code;
     document.getElementById('create-status').textContent = '✓ Plan created — share the code!';
     showModalState('created');
@@ -4271,6 +4268,7 @@ async function joinPlan() {
     const res = await fetch(`${SB_URL}/rest/v1/plans?code=eq.${raw}&select=*`, {
       headers: sbHeaders(),
     });
+    if (!res.ok) throw new Error('server said ' + res.status);
     const rows = await res.json();
     if (!rows || rows.length === 0) {
       document.getElementById('join-error').textContent = '✗ Code not found — check with your partner';
@@ -4282,10 +4280,9 @@ async function joinPlan() {
     lsSet(LS_CODE_KEY, raw);
 
     // Load their state
-    loadRemoteState(row.state);
-    sync.lastLoaded = JSON.stringify(row.state);
-    sync.lastSaved = JSON.stringify(row.state); // baseline = remote, so we don't push stale data back
-    sync.initialised = true;
+    sync.base = clonePlan(row.state);
+    replacePlan(row.state);
+    savePlanLocally();
 
     document.getElementById('connected-code').textContent = raw;
     showModalState('connected');
@@ -4299,78 +4296,132 @@ async function joinPlan() {
 
 function disconnectPlan() {
   sync.code = null;
+  sync.base = null;
   stopPolling();
   lsDel(LS_CODE_KEY);
+  lsDel(LS_PLAN_KEY);
   updateSyncPill('disconnected');
   showModalState('unconnected');
   closeSyncModal();
   showToast('Disconnected from shared plan');
 }
 
-// Save current state to Supabase
-async function saveToRemote() {
-  if (!sync.code || sync.saving) return;
-  const planState = getSerializableState();
-  const json = JSON.stringify(planState);
-  if (json === sync.lastSaved) return; // nothing changed
-
-  sync.saving = true;
-  updateSyncPill('syncing');
-
-  try {
-    const res = await fetch(`${SB_URL}/rest/v1/plans?code=eq.${sync.code}`, {
-      method: 'PATCH',
-      headers: sbHeaders(),
-      body: JSON.stringify({
-        state: planState,
-        updated_at: new Date().toISOString(),
-        updated_by: sync.deviceId,
-      }),
-    });
-
-    if (res.ok) {
-      sync.lastSaved = json;
-      updateSyncPill('connected');
-    } else {
-      updateSyncPill('error');
-    }
-  } catch(e) {
-    updateSyncPill('error');
-  } finally {
-    sync.saving = false;
+// ── MERGING ──
+function clonePlan(p) { return JSON.parse(JSON.stringify(p || {})); }
+// JSON with sorted keys, so the same plan always gives the same text
+function planText(v) {
+  if (Array.isArray(v)) return '[' + v.map(planText).join(',') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + planText(v[k])).join(',') + '}';
   }
+  return v === undefined ? 'null' : JSON.stringify(v);
+}
+function samePlan(a, b) { return planText(a) === planText(b); }
+
+// Key by key: keep what changed here, otherwise take what is on the server
+function mergeKeys(base = {}, mine = {}, theirs = {}, mergeBoth) {
+  const out = {};
+  for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const b = base[k], m = mine[k], t = theirs[k];
+    let v;
+    if (samePlan(m, b)) v = t;
+    else if (samePlan(t, b) || !mergeBoth) v = m;
+    else v = mergeBoth(b, m, t);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+// Both changed the same day: keep both sets of additions and removals
+function mergeDay(b = [], m = [], t = []) {
+  const kept = t.filter(id => m.includes(id) || !b.includes(id));
+  return [...kept, ...m.filter(id => !b.includes(id) && !t.includes(id))];
+}
+function mergePlans(base, mine, theirs) {
+  const byId = list => Object.fromEntries((list || []).map(a => [a.id, a]));
+  const out = { ...theirs };
+  for (const k of ['tripConfig', 'driveEve', 'selectedCamp', 'userNotes', 'booked']) {
+    out[k] = mergeKeys(base[k], mine[k], theirs[k]);
+  }
+  out.scheduled = mergeKeys(base.scheduled, mine.scheduled, theirs.scheduled, mergeDay);
+  out.customActivities = Object.values(mergeKeys(byId(base.customActivities), byId(mine.customActivities), byId(theirs.customActivities)));
+  return out;
 }
 
-// Poll for remote changes
-async function pollRemote() {
+// ── SAVING ──
+function savePlanLocally() {
   if (!sync.code) return;
+  lsSet(LS_PLAN_KEY, JSON.stringify({
+    code: sync.code, base: sync.base, plan: getSerializableState(), expandedDays: [...state.expandedDays],
+  }));
+}
+function hasUnsentChanges() {
+  if (!sync.code || !sync.base) return false;
+  const mine = getSerializableState();
+  return !samePlan(mergePlans(sync.base, mine, sync.base), mergePlans(sync.base, sync.base, sync.base));
+}
+
+// Fetch the shared plan, merge in what changed on this phone, and save if needed
+async function syncNow() {
+  if (!sync.code || sync.busy) return;
+  sync.busy = true;
+  const code = sync.code;
+  const url = `${SB_URL}/rest/v1/plans?code=eq.${code}`;
   try {
-    const res = await fetch(`${SB_URL}/rest/v1/plans?code=eq.${sync.code}&select=state,updated_by,updated_at`, {
-      headers: sbHeaders(),
-    });
-    const rows = await res.json();
-    if (!rows || rows.length === 0) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(`${url}&select=state,updated_at`, { headers: sbHeaders(), cache: 'no-store' });
+      if (!res.ok) throw new Error('read failed: ' + res.status);
+      const rows = await res.json();
+      if (sync.code !== code) return; // left the plan while waiting
+      if (!Array.isArray(rows) || !rows.length) throw new Error('plan not found');
 
-    const row = rows[0];
-    // Only apply if it came from the other device
-    if (row.updated_by === sync.deviceId) return;
+      const theirs = rows[0].state || {};
+      const mine = clonePlan(getSerializableState());
+      const merged = mergePlans(sync.base, mine, theirs);
+      const tidyTheirs = mergePlans(theirs, theirs, theirs);
+      const theirsChanged = !samePlan(merged, mergePlans(mine, mine, mine));
+      const mineChanged = !samePlan(merged, tidyTheirs);
 
-    const json = JSON.stringify(row.state);
-    if (json === sync.lastLoaded) return; // no change
+      if (theirsChanged) {
+        const firstLoad = !sync.loaded;
+        replacePlan(merged);
+        if (!firstLoad) showToast('Partner updated the plan ✓');
+      }
+      sync.loaded = true;
 
-    sync.lastLoaded = json;
-    loadRemoteState(row.state);
-    showToast('Partner updated the plan ✓');
+      if (!mineChanged) {
+        sync.base = clonePlan(theirs);
+        break;
+      }
+
+      updateSyncPill('syncing');
+      // Only save if nobody else has saved since we read it
+      const stamp = rows[0].updated_at ? `&updated_at=eq.${encodeURIComponent(rows[0].updated_at)}` : '';
+      const save = await fetch(url + stamp, {
+        method: 'PATCH',
+        headers: sbHeaders(),
+        body: JSON.stringify({ state: merged, updated_at: new Date().toISOString(), updated_by: sync.deviceId }),
+      });
+      if (!save.ok) throw new Error('save failed: ' + save.status);
+      const saved = await save.json();
+      // Remember what we merged against, so a retry sees their changes and ours correctly
+      sync.base = clonePlan(saved.length ? merged : theirs);
+      if (saved.length) break;
+      if (attempt === 2) throw new Error('plan kept changing');
+    }
+    savePlanLocally();
+    updateSyncPill('connected');
   } catch(e) {
-    // silent fail on poll
+    // No signal or the server is down: everything is still on this phone, try again on the next poll
+    if (sync.code === code) updateSyncPill('offline');
+  } finally {
+    sync.busy = false;
   }
 }
 
 function startPolling() {
   stopPolling();
-  // Save on every change (debounced via renderAll wrapper)
-  // Poll for remote changes every 3 seconds
-  sync.pollInterval = setInterval(pollRemote, 3000);
+  // Every 3 seconds: pick up remote changes and retry anything not sent yet
+  sync.pollInterval = setInterval(() => { if (!document.hidden) syncNow(); }, 3000);
 }
 
 function stopPolling() {
@@ -4384,7 +4435,6 @@ function getSerializableState() {
     scheduled: state.scheduled,
     driveEve: state.driveEve,
     selectedCamp: state.selectedCamp,
-    expandedDays: [...state.expandedDays],
     customActivities: state.customActivities,
     userNotes: state.userNotes,
     booked: state.booked,
@@ -4575,29 +4625,30 @@ function parseCSVLine(line) {
   return result;
 }
 
-function loadRemoteState(remoteState) {
-  if (!remoteState) return;
-  if (remoteState.tripConfig) {
-    tripConfig = { ...DEFAULT_CONFIG, ...remoteState.tripConfig };
-    buildDays();
-  }
-  if (remoteState.scheduled) state.scheduled = remoteState.scheduled;
-  if (remoteState.driveEve) state.driveEve = remoteState.driveEve;
-  if (remoteState.selectedCamp) state.selectedCamp = remoteState.selectedCamp;
-  if (remoteState.expandedDays) state.expandedDays = new Set(remoteState.expandedDays);
-  if (remoteState.customActivities) state.customActivities = remoteState.customActivities;
-  if (remoteState.userNotes) state.userNotes = remoteState.userNotes;
-  if (remoteState.booked) state.booked = remoteState.booked;
+// Put a whole plan on screen. Which days are open stays as it is on this phone.
+function replacePlan(plan) {
+  if (!plan) return;
+  const p = clonePlan(plan);
+  tripConfig = { ...DEFAULT_CONFIG, ...p.tripConfig };
+  buildDays();
+  state.scheduled = p.scheduled || {};
+  state.driveEve = p.driveEve || {};
+  state.selectedCamp = p.selectedCamp || {};
+  state.customActivities = p.customActivities || [];
+  state.userNotes = p.userNotes || {};
+  state.booked = p.booked || {};
   updateTripTitle();
   renderAll();
+  fetchAllDrives();
 }
 
-// Debounced save — fires 800ms after last change
+// Keep the change on this phone now, and send it 800ms after the last one
 let saveTimer = null;
 function debouncedSave() {
   if (!sync.code) return;
+  savePlanLocally();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveToRemote, 800);
+  saveTimer = setTimeout(syncNow, 800);
 }
 
 // ── SYNC UI ──
@@ -4615,9 +4666,9 @@ function updateSyncPill(status) {
     pill.classList.add('syncing');
     dot.classList.add('pulse');
     label.textContent = 'Saving...';
-  } else if (status === 'error') {
+  } else if (status === 'offline') {
     pill.classList.add('error');
-    label.textContent = 'Sync error — tap to retry';
+    label.textContent = hasUnsentChanges() ? 'Offline · changes kept here' : `Offline · ${sync.code}`;
   } else {
     label.textContent = 'Connect & Share';
   }
@@ -4663,45 +4714,32 @@ document.getElementById('modal-overlay').addEventListener('click', e => {
   if (e.target === document.getElementById('modal-overlay')) closeSyncModal();
 });
 
-// Auto-reconnect from localStorage
-(function autoReconnect() {
+// Reopen the saved plan: from this phone first, then from the server
+function reopenPlan() {
   const saved = lsGet(LS_CODE_KEY);
-  if (saved) {
-    sync.code = saved;
-    updateSyncPill('syncing');
-    startPolling();
-    // Pull remote state FIRST — don't allow saves until this completes
-    fetch(`${SB_URL}/rest/v1/plans?code=eq.${saved}&select=state,updated_by`, { headers: sbHeaders() })
-      .then(r=>r.json())
-      .then(rows => {
-        if (rows && rows.length > 0) {
-          loadRemoteState(rows[0].state);
-          sync.lastLoaded = JSON.stringify(rows[0].state);
-          sync.lastSaved = JSON.stringify(rows[0].state); // treat remote as our baseline so we don't immediately re-push
-          sync.initialised = true;
-          updateSyncPill('connected');
-          showToast(`Reconnected to plan ${saved}`);
-        } else {
-          // Code not found — clear stale code silently
-          sync.code = null;
-          sync.initialised = true; // unblocked, no remote to worry about
-          stopPolling();
-          lsDel(LS_CODE_KEY);
-          updateSyncPill('disconnected');
-        }
-      })
-      .catch(()=>{
-        // Network error — unblock saves so local use still works
-        sync.initialised = true;
-        stopPolling();
-        lsDel(LS_CODE_KEY);
-        updateSyncPill('disconnected');
-      });
+  if (!saved) return;
+  let local = null;
+  try { local = JSON.parse(lsGet(LS_PLAN_KEY)); } catch(e) {}
+  // Without a copy on this phone, the starting screen counts as "nothing changed here"
+  const untouched = clonePlan(getSerializableState());
+  sync.code = saved;
+  if (local && local.code === saved && local.plan) {
+    if (Array.isArray(local.expandedDays)) state.expandedDays = new Set(local.expandedDays);
+    sync.base = local.base || untouched;
+    sync.loaded = true;
+    replacePlan(local.plan);
   } else {
-    // No sync code — safe to save immediately
-    sync.initialised = true;
+    sync.base = untouched;
   }
-})();
+  updateSyncPill('syncing');
+  startPolling();
+  syncNow();
+  window.addEventListener('online', syncNow);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+}
+
+// Lets the app itself open with no signal
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 
 // ═══════════════════════════════════════════════════════
@@ -4885,15 +4923,14 @@ renderAll();
 // Auto-expand day 0
 state.expandedDays.add('day-0');
 renderDays();
+reopenPlan();
 
 // Run after full DOM is parsed (wizard HTML is below this script block)
 document.addEventListener('DOMContentLoaded', () => {
   addSettingsButton();
   checkFirstRun();
   // Pre-fetch OSRM drive times for all days that already have activities
-  for(let i=0; i<tripConfig.numDays; i++) {
-    if(getDayActs(`day-${i}`).length > 0) fetchDayDrive(i);
-  }
+  fetchAllDrives();
 });
 
 function openQuestModal() {
