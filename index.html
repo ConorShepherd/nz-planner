@@ -2037,118 +2037,120 @@ async function osrmRoute(waypoints) {
 // types: 'holiday-park' | 'doc-standard' | 'doc-freedom' | 'hut' | 'lodging'
 // selfContainedOnly: true = not available to non-self-contained vehicles
 // ═══════════════════════════════════════════════════════
+// coords is where you drive to: the campsite itself, or the boat or track end for boatIn ones
+// (not picked as the default after a day trip). Huts are the hut, because the van stays at the trailhead.
 const CAMPSITES = {
   'CHC': [
-    { name:'Christchurch TOP 10', coords:[-43.5150,172.6340], link:'https://www.top10.co.nz/parks/christchurch-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Meadow Park Holiday Park', coords:[-43.4980,172.5810], link:'https://www.meadowpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Christchurch TOP 10', coords:[-43.4909,172.6188], link:'https://www.top10.co.nz/parks/christchurch-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Meadow Park Holiday Park', coords:[-43.4909,172.6188], link:'https://www.meadowpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Castle Hill': [
-    { name:'Flock Hill Station DOC Camp (free, basic)', coords:[-43.2060,171.7180], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/kura-tawhiti-conservation-area/', type:'doc-freedom', selfContainedOnly:true },
-    { name:'Castle Hill Village freedom camp', coords:[-43.2000,171.7300], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/kura-tawhiti-conservation-area/', type:'doc-freedom', selfContainedOnly:true },
-    { name:'Darfield Camping Ground', coords:[-43.4850,172.1100], link:'https://www.selwyn.govt.nz/services/parks-and-reserves/camping', type:'holiday-park', selfContainedOnly:false },
+    { name:'Flock Hill Station DOC Camp (free, basic)', coords:[-43.1511,171.7309], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/kura-tawhiti-conservation-area/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Castle Hill Village freedom camp', coords:[-43.2093,171.7144], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/kura-tawhiti-conservation-area/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Darfield Camping Ground', coords:[-43.4889,172.1094], link:'https://www.selwyn.govt.nz/services/parks-and-reserves/camping', type:'holiday-park', selfContainedOnly:false },
   ],
   'Mackenzie': [
-    { name:'Lake Alexandrina Camp ($20/pp, honesty box)', coords:[-44.0870,170.4650], link:'https://www.mackenzie.govt.nz/services/parks-venues-and-recreation/camping', type:'doc-standard', selfContainedOnly:false },
-    { name:'Lake Tekapo Village (holiday park)', coords:[-44.0060,170.4830], link:'https://www.tekapomotel.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Tekapo Springs Holiday Park', coords:[-44.0020,170.4810], link:'https://www.tekaposprings.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Lake Pukaki freedom camp', coords:[-44.1810,170.1440], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/lake-tekapo-area/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Lake Alexandrina Camp ($20/pp, honesty box)', coords:[-43.9371,170.4623], link:'https://www.mackenzie.govt.nz/services/parks-venues-and-recreation/camping', type:'doc-standard', selfContainedOnly:false },
+    { name:'Lake Tekapo Village (holiday park)', coords:[-43.9987,170.4620], link:'https://www.tekapomotel.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Tekapo Springs Holiday Park', coords:[-43.9948,170.4609], link:'https://www.tekaposprings.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Lake Pukaki freedom camp', coords:[-44.1842,170.1506], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/lake-tekapo-area/', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Peel Forest': [
-    { name:'Peel Forest DOC Campsite ($8/pp)', coords:[-43.9030,171.2710], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/peel-forest-park-scenic-reserve/things-to-do/peel-forest-campground/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Peel Forest DOC Campsite ($8/pp)', coords:[-43.8896,171.2661], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/peel-forest-park-scenic-reserve/things-to-do/peel-forest-campground/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Mt Cook': [
-    { name:'White Horse Hill DOC Camp ($15/pp)', coords:[-43.7290,170.0940], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/aoraki-mount-cook-national-park/things-to-do/white-horse-hill-campground/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Mueller Hut (overnight $55/pp — pre-book)', coords:[-43.7150,170.0820], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/aoraki-mount-cook-national-park/things-to-do/huts/mueller-hut/', type:'hut', selfContainedOnly:false },
-    { name:'Glentanner Park (holiday park)', coords:[-43.8970,170.1080], link:'https://www.glentanner.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'White Horse Hill DOC Camp ($15/pp)', coords:[-43.7182,170.0925], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/aoraki-mount-cook-national-park/things-to-do/white-horse-hill-campground/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Mueller Hut (overnight $55/pp — pre-book)', coords:[-43.7211,170.0646], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/aoraki-mount-cook-national-park/things-to-do/huts/mueller-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Glentanner Park (holiday park)', coords:[-43.9143,170.1231], link:'https://www.glentanner.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Wanaka': [
-    { name:'Wānaka Lakeview Holiday Park', coords:[-44.6970,169.1320], link:'https://www.wanakalakeviewholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Lake Hawea DOC Camp ($8/pp)', coords:[-44.6020,169.3180], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/wanaka-area/things-to-do/camping/lake-hawea-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Raspberry Flat DOC Campsite ($8/pp)', coords:[-44.6270,168.7540], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/mount-aspiring-national-park/things-to-do/camping/raspberry-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Cameron Flat DOC Campsite ($8/pp)', coords:[-44.0760,169.2420], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/mount-aspiring-national-park/things-to-do/camping/cameron-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Albert Town freedom camp (self-contained only)', coords:[-44.6050,169.2460], link:'https://www.qldc.govt.nz/services/parks-recreation/freedom-camping/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Wānaka Lakeview Holiday Park', coords:[-44.7019,169.1272], link:'https://www.wanakalakeviewholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Lake Hawea DOC Camp ($8/pp)', coords:[-44.6105,169.2534], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/wanaka-area/things-to-do/camping/lake-hawea-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Raspberry Flat DOC Campsite ($8/pp)', coords:[-44.5104,168.7433], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/mount-aspiring-national-park/things-to-do/camping/raspberry-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Cameron Flat DOC Campsite ($8/pp)', coords:[-44.1614,169.2873], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/mount-aspiring-national-park/things-to-do/camping/cameron-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Albert Town freedom camp (self-contained only)', coords:[-44.6786,169.1903], link:'https://www.qldc.govt.nz/services/parks-recreation/freedom-camping/', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Glenorchy': [
-    { name:'Glenorchy DOC Campsite (lakeside, $15/pp)', coords:[-44.8510,168.3770], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/glenorchy-area/things-to-do/camping/glenorchy-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Glenorchy Holiday Park', coords:[-44.8520,168.3790], link:'https://www.glenorchyholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Glenorchy DOC Campsite (lakeside, $15/pp)', coords:[-44.8498,168.3846], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/glenorchy-area/things-to-do/camping/glenorchy-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Glenorchy Holiday Park', coords:[-44.8512,168.3886], link:'https://www.glenorchyholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Queenstown': [
-    { name:'Queenstown Creeksyde Holiday Park', coords:[-45.0311,168.6626], link:'https://www.queenstowncreeksyde.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Queenstown TOP 10', coords:[-45.0160,168.6690], link:'https://www.top10.co.nz/parks/queenstown-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'12 Mile Delta DOC Camp ($8/pp)', coords:[-44.9780,168.5820], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/queenstown-area/things-to-do/camping/12-mile-delta-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Queenstown Creeksyde Holiday Park', coords:[-45.0255,168.6601], link:'https://www.queenstowncreeksyde.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Queenstown TOP 10', coords:[-44.9847,168.6771], link:'https://www.top10.co.nz/parks/queenstown-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'12 Mile Delta DOC Camp ($8/pp)', coords:[-45.0671,168.5448], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/queenstown-area/things-to-do/camping/12-mile-delta-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Te Anau': [
-    { name:'Te Anau DOC Lakeview Campsite ($18/pp)', coords:[-45.4140,167.7190], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/te-anau-lakeview-holiday-park/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Te Anau Holiday Park', coords:[-45.4100,167.7220], link:'https://www.teanauholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Cascade Creek DOC Camp ($8/pp — near Divide/Homer)', coords:[-44.7760,167.9960], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/cascade-creek-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Milford Sound Lodge', coords:[-44.6680,167.9260], link:'https://www.milfordlodge.com/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Knobs Flat DOC Camp ($8/pp)', coords:[-45.0620,168.0150], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/knobs-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Henry Creek DOC Camp (self-contained only)', coords:[-44.9980,167.9560], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
-    { name:'Iris Burn Hut/Camp — Kepler Track (pre-book)', coords:[-45.3920,167.5980], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/huts/iris-burn-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Te Anau DOC Lakeview Campsite ($18/pp)', coords:[-45.4260,167.7196], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/te-anau-lakeview-holiday-park/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Te Anau Holiday Park', coords:[-45.4146,167.7190], link:'https://www.teanauholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Cascade Creek DOC Camp ($8/pp — near Divide/Homer)', coords:[-44.8945,168.0754], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/cascade-creek-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Milford Sound Lodge', coords:[-44.6768,167.9386], link:'https://www.milfordlodge.com/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Knobs Flat DOC Camp ($8/pp)', coords:[-44.9773,168.0173], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/knobs-flat-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Henry Creek DOC Camp (self-contained only)', coords:[-45.2322,167.8111], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Iris Burn Hut/Camp — Kepler Track (pre-book)', coords:[-45.3990,167.5095], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/huts/iris-burn-hut/', type:'hut', selfContainedOnly:false },
   ],
   'Stewart Island': [
-    { name:'Rakiura Backpackers, Oban', coords:[-46.8980,168.1250], link:'https://www.rakiurabackpackers.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'South Sea Hotel, Oban', coords:[-46.8990,168.1260], link:'https://www.southseahotel.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Port William Hut/Camp (DOC, pre-book)', coords:[-46.8720,168.0980], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/southland/places/stewart-island-rakiura/rakiura-national-park/things-to-do/huts-and-campsites/port-william-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Rakiura Backpackers, Oban', coords:[-46.8996,168.1265], link:'https://www.rakiurabackpackers.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'South Sea Hotel, Oban', coords:[-46.8981,168.1283], link:'https://www.southseahotel.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Port William Hut/Camp (DOC, pre-book)', coords:[-46.8358,168.0871], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/southland/places/stewart-island-rakiura/rakiura-national-park/things-to-do/huts-and-campsites/port-william-hut/', type:'hut', selfContainedOnly:false },
   ],
   'Haast': [
-    { name:'Haast Beach Holiday Park (DOC)', coords:[-43.9080,168.9860], link:'https://www.haastbeach.co.nz/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Davis Flat DOC Campsite', coords:[-43.7940,169.3700], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/haast-pass-makarora-area/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Makarora Tourist Park', coords:[-44.2330,169.4350], link:'https://www.makaroratouristpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Haast Beach Holiday Park (DOC)', coords:[-43.9080,168.9012], link:'https://www.haastbeach.co.nz/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Davis Flat DOC Campsite', coords:[-44.1338,169.3355], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/haast-pass-makarora-area/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Makarora Tourist Park', coords:[-44.2323,169.2326], link:'https://www.makaroratouristpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Franz Josef': [
-    { name:'Franz Josef TOP 10 Holiday Park', coords:[-43.3880,170.1820], link:'https://www.franzjosefholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Welcome Flat Hut (DOC, pre-book, $25/night)', coords:[-43.5560,169.9550], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/westland-tai-poutini-national-park/things-to-do/huts/welcome-flat-hut/', type:'hut', selfContainedOnly:false },
-    { name:'Fox Glacier TOP 10 Holiday Park', coords:[-43.4630,170.0180], link:'https://www.foxglaciertop10.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Lake Gault DOC Camp (self-contained only)', coords:[-43.4810,170.0340], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/westland-tai-poutini-national-park/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Franz Josef TOP 10 Holiday Park', coords:[-43.3726,170.1799], link:'https://www.franzjosefholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Welcome Flat Hut (DOC, pre-book, $25/night)', coords:[-43.6306,169.9465], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/westland-tai-poutini-national-park/things-to-do/huts/welcome-flat-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Fox Glacier TOP 10 Holiday Park', coords:[-43.4643,170.0085], link:'https://www.foxglaciertop10.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Lake Gault DOC Camp (self-contained only)', coords:[-43.4489,169.9698], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/westland-tai-poutini-national-park/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Hokitika': [
-    { name:'Hokitika Holiday Park', coords:[-42.7160,170.9640], link:'https://www.hokitikaholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Mt Brown Hut (basic, unbooked — carry tent)', coords:[-42.7740,171.1050], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/hokitika-gorge-scenic-reserve/', type:'hut', selfContainedOnly:false },
-    { name:'Lake Kaniere DOC Camp ($8/pp)', coords:[-42.7900,171.0800], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/mahinapua-scenic-reserve/things-to-do/campsites/lake-mahinapua-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Hokitika Holiday Park', coords:[-42.6932,171.0016], link:'https://www.hokitikaholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Mt Brown Hut (basic, unbooked — carry tent)', coords:[-42.8691,171.2001], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/hokitika-gorge-scenic-reserve/', type:'hut', selfContainedOnly:false },
+    { name:'Lake Kaniere DOC Camp ($8/pp)', coords:[-42.8089,171.1559], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/mahinapua-scenic-reserve/things-to-do/campsites/lake-mahinapua-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Punakaiki': [
-    { name:'Punakaiki Beach DOC Camp ($15/pp, beachfront)', coords:[-42.1170,171.3300], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/paparoa-national-park/things-to-do/camping/punakaiki-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Punakaiki Rocks Hotel & Villas', coords:[-42.1180,171.3290], link:'https://www.punakaiki-resort.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Punakaiki Beach DOC Camp ($15/pp, beachfront)', coords:[-42.1065,171.3367], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/paparoa-national-park/things-to-do/camping/punakaiki-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Punakaiki Rocks Hotel & Villas', coords:[-42.1185,171.3305], link:'https://www.punakaiki-resort.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Marahau': [
-    { name:'Marahau Beach Camp', coords:[-40.9960,173.0090], link:'https://www.marahaubeachcamp.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Anchorage DOC Campsite (water taxi access)', coords:[-40.9700,173.0080], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/abel-tasman-national-park/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Marahau Beach Camp', coords:[-41.0054,173.0085], link:'https://www.marahaubeachcamp.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Anchorage DOC Campsite (water taxi access)', coords:[-40.9971,173.0053], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/abel-tasman-national-park/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false, boatIn:true },
   ],
   'Takaka': [
-    { name:'Tākaka Holiday Park', coords:[-40.8520,172.8080], link:'https://www.takakaholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Pohara Beach DOC Camp', coords:[-40.8330,172.8650], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/golden-bay-area/things-to-do/camping/pohara-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Tata Beach freedom camp (self-contained only)', coords:[-40.8190,172.9010], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/golden-bay-area/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Tākaka Holiday Park', coords:[-40.8583,172.8104], link:'https://www.takakaholidaypark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Pohara Beach DOC Camp', coords:[-40.8333,172.8828], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/golden-bay-area/things-to-do/camping/pohara-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Tata Beach freedom camp (self-contained only)', coords:[-40.8119,172.9151], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/golden-bay-area/', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Nelson Lakes': [
-    { name:'Kerr Bay DOC Campsite, St Arnaud (~$15/pp)', coords:[-41.8070,172.8490], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/nelson-lakes-national-park/things-to-do/camping/kerr-bay-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'West Bay DOC Campsite ($8/pp)', coords:[-41.8190,172.8600], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/nelson-lakes-national-park/things-to-do/camping/west-bay-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Kerr Bay DOC Campsite, St Arnaud (~$15/pp)', coords:[-41.8060,172.8477], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/nelson-lakes-national-park/things-to-do/camping/kerr-bay-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'West Bay DOC Campsite ($8/pp)', coords:[-41.7976,172.8273], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/nelson-lakes-national-park/things-to-do/camping/west-bay-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Picton': [
-    { name:'Picton TOP 10 Holiday Park', coords:[-41.2960,174.0040], link:'https://www.top10.co.nz/parks/picton-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Anakiwa DOC Campsite', coords:[-41.2270,174.0760], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/marlborough-sounds/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Picton TOP 10 Holiday Park', coords:[-41.2890,174.0153], link:'https://www.top10.co.nz/parks/picton-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Anakiwa DOC Campsite', coords:[-41.2642,173.9195], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/marlborough-sounds/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Dunedin': [
-    { name:'Leith Valley Touring Park ($20/pp)', coords:[-45.8500,170.5100], link:'https://www.leithvalley.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Portobello Village Tourist Park', coords:[-45.8630,170.6580], link:'https://www.portobellotouristpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Leith Valley Touring Park ($20/pp)', coords:[-45.8509,170.5036], link:'https://www.leithvalley.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Portobello Village Tourist Park', coords:[-45.8430,170.6509], link:'https://www.portobellotouristpark.co.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
   'Kaikoura': [
-    { name:'Kaikōura TOP 10 Holiday Park', coords:[-42.4000,173.6810], link:'https://www.top10.co.nz/parks/kaikoura-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Fyffe Country Lodge', coords:[-42.3960,173.6790], link:'https://www.fyffecountrylodge.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Peketa Beach DOC Camp ($8/pp)', coords:[-42.3360,173.6600], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/kaikoura-area/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Kaikōura freedom camp — Point Kean (self-contained only)', coords:[-42.4100,173.7020], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/kaikoura-area/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Kaikōura TOP 10 Holiday Park', coords:[-42.3954,173.6799], link:'https://www.top10.co.nz/parks/kaikoura-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Fyffe Country Lodge', coords:[-42.4197,173.6180], link:'https://www.fyffecountrylodge.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Peketa Beach DOC Camp ($8/pp)', coords:[-42.4302,173.5922], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/kaikoura-area/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Kaikōura freedom camp — Point Kean (self-contained only)', coords:[-42.4230,173.7161], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/kaikoura-area/things-to-do/camping/', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Hanmer': [
-    { name:'Hanmer Springs TOP 10 ($25/pp)', coords:[-42.5230,172.8280], link:'https://www.hanmerspringstop10.co.nz/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Hanmer Springs freedom camp (self-contained only)', coords:[-42.5150,172.8200], link:'https://www.hurunui.govt.nz/services/freedom-camping', type:'doc-freedom', selfContainedOnly:true },
+    { name:'Hanmer Springs TOP 10 ($25/pp)', coords:[-42.5281,172.8299], link:'https://www.hanmerspringstop10.co.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Hanmer Springs freedom camp (self-contained only)', coords:[-42.5187,172.8415], link:'https://www.hurunui.govt.nz/services/freedom-camping', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Arthurs Pass': [
-    { name:"Arthur's Pass Village DOC Camp ($8/pp)", coords:[-42.9470,171.5630], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/arthurs-pass-national-park/things-to-do/camping/arthurs-pass-village-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Klondyke Corner DOC Campsite ($8/pp)', coords:[-43.0530,171.6370], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/arthurs-pass-national-park/things-to-do/camping/klondyke-corner-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:"Arthur's Pass Village DOC Camp ($8/pp)", coords:[-42.9407,171.5624], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/arthurs-pass-national-park/things-to-do/camping/arthurs-pass-village-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Klondyke Corner DOC Campsite ($8/pp)', coords:[-43.0021,171.5894], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/arthurs-pass-national-park/things-to-do/camping/klondyke-corner-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Marlborough Sounds': [
-    { name:'Picton TOP 10 Holiday Park', coords:[-41.2960,174.0040], link:'https://www.top10.co.nz/parks/picton-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Anakiwa DOC Campsite', coords:[-41.2270,174.0760], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/marlborough-sounds/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Picton TOP 10 Holiday Park', coords:[-41.2890,174.0153], link:'https://www.top10.co.nz/parks/picton-top-10-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Anakiwa DOC Campsite', coords:[-41.2642,173.9195], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/marlborough/places/marlborough-sounds/things-to-do/camping/', type:'doc-standard', selfContainedOnly:false },
   ],
 };
 
@@ -2170,7 +2172,7 @@ Object.assign(BASE_COORDS, {
   'Rotorua':         [-38.1368, 176.2497],
   'East Cape':       [-37.6340, 178.3650],
   'Gisborne':        [-38.6623, 178.0176],
-  'Waikaremoana':    [-38.7700, 177.1030],
+  'Waikaremoana':    [-38.7534, 177.1556],
   'Napier':          [-39.4928, 176.9120],
   'Taupo':           [-38.6857, 176.0702],
   'Tongariro':       [-39.2003, 175.5420],
@@ -2189,149 +2191,149 @@ Object.assign(BASE_COORDS, {
 
 Object.assign(CAMPSITES, {
   'Auckland': [
-    { name:'Ambury Regional Park campground (Māngere — near the airport)', coords:[-36.9420,174.7560], type:'doc-standard', selfContainedOnly:false },
-    { name:'Muriwai Beach Motor Camp', coords:[-36.8180,174.4280], type:'holiday-park', selfContainedOnly:false },
-    { name:'Piha Domain Motor Camp', coords:[-36.9540,174.4710], type:'holiday-park', selfContainedOnly:false },
-    { name:'Shakespear Regional Park campground (near Gulf Harbour ferry)', coords:[-36.6100,174.8200], type:'doc-standard', selfContainedOnly:false },
+    { name:'Ambury Regional Park campground (Māngere — near the airport)', coords:[-36.9463,174.7576], type:'doc-standard', selfContainedOnly:false },
+    { name:'Muriwai Beach Motor Camp', coords:[-36.8274,174.4289], type:'holiday-park', selfContainedOnly:false },
+    { name:'Piha Domain Motor Camp', coords:[-36.9545,174.4733], type:'holiday-park', selfContainedOnly:false },
+    { name:'Shakespear Regional Park campground (near Gulf Harbour ferry)', coords:[-36.6143,174.8301], type:'doc-standard', selfContainedOnly:false },
   ],
   'Whangarei': [
-    { name:'Whangārei TOP 10 Holiday Park', coords:[-35.7120,174.3190], type:'holiday-park', selfContainedOnly:false },
-    { name:'Uretiti Beach DOC campsite (Bream Bay)', coords:[-35.9000,174.4600], link:'https://www.doc.govt.nz/uretiti?activitypageid=50582', type:'doc-standard', selfContainedOnly:false },
-    { name:'Tutukaka Holiday Park (Poor Knights boats)', coords:[-35.6140,174.5280], type:'holiday-park', selfContainedOnly:false },
+    { name:'Whangārei TOP 10 Holiday Park', coords:[-35.7117,174.3282], type:'holiday-park', selfContainedOnly:false },
+    { name:'Uretiti Beach DOC campsite (Bream Bay)', coords:[-35.9345,174.4591], link:'https://www.doc.govt.nz/uretiti?activitypageid=50582', type:'doc-standard', selfContainedOnly:false },
+    { name:'Tutukaka Holiday Park (Poor Knights boats)', coords:[-35.6078,174.5228], type:'holiday-park', selfContainedOnly:false },
   ],
   'Bay of Islands': [
-    { name:'Paihia TOP 10 Holiday Park', coords:[-35.2780,174.0750], type:'holiday-park', selfContainedOnly:false },
-    { name:'Russell TOP 10 Holiday Park', coords:[-35.2640,174.1250], type:'holiday-park', selfContainedOnly:false },
-    { name:'Cape Brett Hut (DOC — pre-book + walkway permit)', coords:[-35.1730,174.3270], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/cape-brett-and-whangamumu-area/things-to-do/cape-brett-hut/', type:'hut', selfContainedOnly:false },
-    { name:'Urupukapuka Island DOC campsites (ferry access, book)', coords:[-35.2200,174.2300], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/urupukapuka-island-recreation-reserve/things-to-do/urupukapuka-island-walk/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Paihia TOP 10 Holiday Park', coords:[-35.3008,174.1019], type:'holiday-park', selfContainedOnly:false },
+    { name:'Russell TOP 10 Holiday Park', coords:[-35.2594,174.1256], type:'holiday-park', selfContainedOnly:false },
+    { name:'Cape Brett Hut (DOC — pre-book + walkway permit)', coords:[-35.1726,174.3310], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/cape-brett-and-whangamumu-area/things-to-do/cape-brett-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Urupukapuka Island DOC campsites (ferry access, book)', coords:[-35.2816,174.0917], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/urupukapuka-island-recreation-reserve/things-to-do/urupukapuka-island-walk/', type:'doc-standard', selfContainedOnly:false, boatIn:true },
   ],
   'Far North': [
-    { name:'Tapotupotu Bay DOC campsite (by Cape Reinga)', coords:[-34.4370,172.7150], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/te-paki-recreation-reserve/things-to-do/campsites/tapotupotu-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Rarawa Beach DOC campsite', coords:[-34.7270,173.0750], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/wharekapu-paxton-point-conservation-area/things-to-do/rarawa-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Maitai Bay DOC campsite (Karikari Peninsula)', coords:[-34.8290,173.4070], type:'doc-standard', selfContainedOnly:false },
+    { name:'Tapotupotu Bay DOC campsite (by Cape Reinga)', coords:[-34.4383,172.7147], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/te-paki-recreation-reserve/things-to-do/campsites/tapotupotu-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Rarawa Beach DOC campsite', coords:[-34.7256,173.0826], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/wharekapu-paxton-point-conservation-area/things-to-do/rarawa-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Maitai Bay DOC campsite (Karikari Peninsula)', coords:[-34.8296,173.4070], type:'doc-standard', selfContainedOnly:false },
   ],
   'Kauri Coast': [
-    { name:'Trounson Kauri Park DOC campsite', coords:[-35.7224,173.6522], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/trounson-kauri-park/things-to-do/trounson-kauri-park-loop-track/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Kai Iwi Lakes — Pine Beach campground (books out at New Year)', coords:[-35.8150,173.6460], type:'doc-standard', selfContainedOnly:false },
-    { name:'Kauri Coast TOP 10 (Kaihu)', coords:[-35.7700,173.7000], type:'holiday-park', selfContainedOnly:false },
+    { name:'Trounson Kauri Park DOC campsite', coords:[-35.7214,173.6523], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/trounson-kauri-park/things-to-do/trounson-kauri-park-loop-track/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Kai Iwi Lakes — Pine Beach campground (books out at New Year)', coords:[-35.8093,173.6630], type:'doc-standard', selfContainedOnly:false },
+    { name:'Kauri Coast TOP 10 (Kaihu)', coords:[-35.7497,173.6743], type:'holiday-park', selfContainedOnly:false },
   ],
   'Thames': [
-    { name:'Kauaeranga Valley DOC roadside campsites', coords:[-37.1000,175.6200], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/coromandel/places/coromandel-forest-park/kauaeranga-valley/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Pinnacles Hut (DOC — pre-book)', coords:[-37.0670,175.6660], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/coromandel/places/coromandel-forest-park/things-to-do/pinnacles-hut/', type:'hut', selfContainedOnly:false },
-    { name:'Dickson Holiday Park, Thames', coords:[-37.1180,175.5370], type:'holiday-park', selfContainedOnly:false },
-    { name:'Miranda Holiday Park (near the shorebirds)', coords:[-37.2050,175.3357], type:'holiday-park', selfContainedOnly:false },
+    { name:'Kauaeranga Valley DOC roadside campsites', coords:[-37.0836,175.6449], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/coromandel/places/coromandel-forest-park/kauaeranga-valley/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Pinnacles Hut (DOC — pre-book)', coords:[-37.0420,175.7127], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/coromandel/places/coromandel-forest-park/things-to-do/pinnacles-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Dickson Holiday Park, Thames', coords:[-37.1115,175.5242], type:'holiday-park', selfContainedOnly:false },
+    { name:'Miranda Holiday Park (near the shorebirds)', coords:[-37.2069,175.3338], type:'holiday-park', selfContainedOnly:false },
     { name:'Kaiaua — Hauraki Rail Trail start (free, tents OK, max 2 nights)', coords:[-37.1010,175.2991], link:'https://rankers.co.nz/experiences/11687-Hauraki_Rail_Trail_Terminus_East_Coast_Road_Kaiaua_Overnight_Campervan_Parking', type:'doc-freedom', selfContainedOnly:false },
     { name:'Rays Rest reserve, Kaiaua (self-contained only, max 2 nights)', coords:[-37.1557,175.3083], link:'https://rankers.co.nz/experiences/4498-Rays_Rest_Camping_Reserve_Kaiaua', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Coromandel Town': [
-    { name:'Fletcher Bay DOC campsite (end of the road)', coords:[-36.4790,175.3900], link:'https://thecoromandel.nz/destinations/coastal-walkway', type:'doc-standard', selfContainedOnly:false },
-    { name:'Stony Bay DOC campsite', coords:[-36.5060,175.4300], link:'https://thecoromandel.nz/destinations/coastal-walkway', type:'doc-standard', selfContainedOnly:false },
-    { name:'Port Jackson DOC campsite (beachfront)', coords:[-36.4850,175.3500], type:'doc-standard', selfContainedOnly:false },
-    { name:'Long Bay Motor Camp, Coromandel', coords:[-36.7580,175.4800], type:'holiday-park', selfContainedOnly:false },
+    { name:'Fletcher Bay DOC campsite (end of the road)', coords:[-36.4773,175.3911], link:'https://thecoromandel.nz/destinations/coastal-walkway', type:'doc-standard', selfContainedOnly:false },
+    { name:'Stony Bay DOC campsite', coords:[-36.5121,175.4234], link:'https://thecoromandel.nz/destinations/coastal-walkway', type:'doc-standard', selfContainedOnly:false },
+    { name:'Port Jackson DOC campsite (beachfront)', coords:[-36.4819,175.3448], type:'doc-standard', selfContainedOnly:false },
+    { name:'Long Bay Motor Camp, Coromandel', coords:[-36.7463,175.4772], type:'holiday-park', selfContainedOnly:false },
   ],
   'Hahei': [
-    { name:'Hahei Holiday Resort', coords:[-36.8390,175.7960], type:'holiday-park', selfContainedOnly:false },
-    { name:'Hot Water Beach TOP 10', coords:[-36.8880,175.8170], type:'holiday-park', selfContainedOnly:false },
-    { name:'Broken Hills DOC campsite (Tairua River)', coords:[-37.1050,175.7700], type:'doc-standard', selfContainedOnly:false },
+    { name:'Hahei Holiday Resort', coords:[-36.8412,175.8090], type:'holiday-park', selfContainedOnly:false },
+    { name:'Hot Water Beach TOP 10', coords:[-36.8904,175.8165], type:'holiday-park', selfContainedOnly:false },
+    { name:'Broken Hills DOC campsite (Tairua River)', coords:[-37.1044,175.7386], type:'doc-standard', selfContainedOnly:false },
   ],
   'Tauranga': [
-    { name:'Mount Maunganui Beachside Holiday Park (base of Mauao)', coords:[-37.6330,176.1760], type:'holiday-park', selfContainedOnly:false },
-    { name:'McLaren Falls Park campground (council)', coords:[-37.8180,176.0480], type:'doc-standard', selfContainedOnly:false },
+    { name:'Mount Maunganui Beachside Holiday Park (base of Mauao)', coords:[-37.6315,176.1768], type:'holiday-park', selfContainedOnly:false },
+    { name:'McLaren Falls Park campground (council)', coords:[-37.8095,176.0447], type:'doc-standard', selfContainedOnly:false },
     { name:'Waitui Reserve, Te Puna (self-contained only, max 3 nights)', coords:[-37.6599,176.0488], link:'https://www.rankers.co.nz/experiences/4625-Waitui_Reserve_Overnight_Campervan_Parking', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Rotorua': [
-    { name:'Rotorua TOP 10 Holiday Park', coords:[-38.1300,176.2450], type:'holiday-park', selfContainedOnly:false },
-    { name:'Blue Lake TOP 10 (Tikitapu)', coords:[-38.1960,176.3290], type:'holiday-park', selfContainedOnly:false },
-    { name:'Hot Water Beach DOC campsite, Lake Tarawera (walk/boat in — book)', coords:[-38.2340,176.4740], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/bay-of-plenty/places/lake-tarawera-scenic-reserve/things-to-do/hot-water-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Skips Hut (Moerangi Track — DOC hut ticket)', coords:[-38.7234,176.7995], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/huts/skips-hut-whangatawhia/', type:'hut', selfContainedOnly:false },
-    { name:'Sanctuary campsite, Whirinaki (DOC, free — basic)', coords:[-38.6633,176.7279], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/campsites/sanctuary-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Rotorua TOP 10 Holiday Park', coords:[-38.1259,176.2439], type:'holiday-park', selfContainedOnly:false },
+    { name:'Blue Lake TOP 10 (Tikitapu)', coords:[-38.1872,176.3324], type:'holiday-park', selfContainedOnly:false },
+    { name:'Hot Water Beach DOC campsite, Lake Tarawera (walk/boat in — book)', coords:[-38.2064,176.3759], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/bay-of-plenty/places/lake-tarawera-scenic-reserve/things-to-do/hot-water-beach-campsite/', type:'doc-standard', selfContainedOnly:false, boatIn:true },
+    { name:'Skips Hut (Moerangi Track — DOC hut ticket)', coords:[-38.7206,176.8001], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/huts/skips-hut-whangatawhia/', type:'hut', selfContainedOnly:false },
+    { name:'Sanctuary campsite, Whirinaki (DOC, free — basic)', coords:[-38.6644,176.7279], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/campsites/sanctuary-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Taupo': [
-    { name:'Taupō DeBretts Spa Resort (hot pools on site)', coords:[-38.7020,176.1000], type:'holiday-park', selfContainedOnly:false },
-    { name:'Reids Farm freedom camping (free, riverside)', coords:[-38.6650,176.0870], type:'doc-freedom', selfContainedOnly:true },
+    { name:'Taupō DeBretts Spa Resort (hot pools on site)', coords:[-38.7035,176.0984], type:'holiday-park', selfContainedOnly:false },
+    { name:'Reids Farm freedom camping (free, riverside)', coords:[-38.6625,176.0804], type:'doc-freedom', selfContainedOnly:true },
   ],
   'Tongariro': [
-    { name:'Whakapapa Holiday Park', coords:[-39.2010,175.5440], type:'holiday-park', selfContainedOnly:false },
-    { name:'Mangahuia DOC campsite (SH47)', coords:[-39.1550,175.4680], type:'doc-standard', selfContainedOnly:false },
-    { name:'Ohakune TOP 10 Holiday Park', coords:[-39.4180,175.4010], type:'holiday-park', selfContainedOnly:false },
-    { name:'John Coull Hut/Campsite (Whanganui Journey — pre-book)', coords:[-39.1900,174.9420], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/campsites/john-coull-campsite/?activity=camping', type:'hut', selfContainedOnly:false },
-    { name:'Tīeke Kāinga (Whanganui Journey — pre-book)', coords:[-39.3420,174.9720], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', type:'hut', selfContainedOnly:false },
-    { name:'Pipiriki DOC campsite (river end)', coords:[-39.4790,175.0390], type:'doc-standard', selfContainedOnly:false },
+    { name:'Whakapapa Holiday Park', coords:[-39.2025,175.5395], type:'holiday-park', selfContainedOnly:false },
+    { name:'Mangahuia DOC campsite (SH47)', coords:[-39.1801,175.4697], type:'doc-standard', selfContainedOnly:false },
+    { name:'Ohakune TOP 10 Holiday Park', coords:[-39.4177,175.3950], type:'holiday-park', selfContainedOnly:false },
+    { name:'John Coull Hut/Campsite (Whanganui Journey — pre-book)', coords:[-39.2334,174.9135], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/campsites/john-coull-campsite/?activity=camping', type:'hut', selfContainedOnly:false },
+    { name:'Tīeke Kāinga (Whanganui Journey — pre-book)', coords:[-39.3375,174.9932], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', type:'hut', selfContainedOnly:false },
+    { name:'Pipiriki DOC campsite (river end)', coords:[-39.4778,175.0443], type:'doc-standard', selfContainedOnly:false },
   ],
   'Taranaki': [
-    { name:'New Plymouth TOP 10 Holiday Park', coords:[-39.0460,174.1060], type:'holiday-park', selfContainedOnly:false },
-    { name:'Belt Road Seaside Holiday Park', coords:[-39.0590,174.0600], type:'holiday-park', selfContainedOnly:false },
-    { name:'Pouākai Hut (DOC, 34 bunks — pre-book)', coords:[-39.1990,174.0950], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/taranaki/places/te-papa-kura-o-taranaki/things-to-do/tracks/mangorei-track/', type:'hut', selfContainedOnly:false },
-    { name:'Mangorei Rd car park (DOC allows overnight — check rules)', coords:[-39.1840,174.1180], link:'https://www.doc.govt.nz/pouakai-crossing', type:'doc-freedom', selfContainedOnly:true },
+    { name:'New Plymouth TOP 10 Holiday Park', coords:[-39.0461,174.1074], type:'holiday-park', selfContainedOnly:false },
+    { name:'Belt Road Seaside Holiday Park', coords:[-39.0584,174.0533], type:'holiday-park', selfContainedOnly:false },
+    { name:'Pouākai Hut (DOC, 34 bunks — pre-book)', coords:[-39.2352,174.0375], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/taranaki/places/te-papa-kura-o-taranaki/things-to-do/tracks/mangorei-track/', type:'hut', selfContainedOnly:false },
+    { name:'Mangorei Rd car park (DOC allows overnight — check rules)', coords:[-39.2021,174.0575], link:'https://www.doc.govt.nz/pouakai-crossing', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Waitomo': [
-    { name:'Waitomo TOP 10 Holiday Park', coords:[-38.2600,175.1060], type:'holiday-park', selfContainedOnly:false },
-    { name:'Marokopa Campground (coast)', coords:[-38.2960,174.7130], type:'holiday-park', selfContainedOnly:false },
+    { name:'Waitomo TOP 10 Holiday Park', coords:[-38.2594,175.1102], type:'holiday-park', selfContainedOnly:false },
+    { name:'Marokopa Campground (coast)', coords:[-38.3038,174.7212], type:'holiday-park', selfContainedOnly:false },
   ],
   'Wharepapa': [
-    { name:'Bryce’s climbers’ accommodation/camping, Wharepapa South (check)', coords:[-38.1500,175.5400], type:'holiday-park', selfContainedOnly:false },
-    { name:'Lake Karapiro Camp', coords:[-37.9300,175.5300], type:'holiday-park', selfContainedOnly:false },
+    { name:'Bryce’s climbers’ accommodation/camping, Wharepapa South (check)', coords:[-38.1424,175.5357], type:'holiday-park', selfContainedOnly:false },
+    { name:'Lake Karapiro Camp', coords:[-37.9285,175.5399], type:'holiday-park', selfContainedOnly:false },
   ],
   'Raglan': [
-    { name:'Raglan Kopua Holiday Park', coords:[-37.8040,174.8730], type:'holiday-park', selfContainedOnly:false },
+    { name:'Raglan Kopua Holiday Park', coords:[-37.8026,174.8622], type:'holiday-park', selfContainedOnly:false },
   ],
   'Napier': [
-    { name:'Kennedy Park TOP 10, Napier', coords:[-39.5040,176.8950], type:'holiday-park', selfContainedOnly:false },
-    { name:'Clifton Beach Reserve campground (Cape Kidnappers start)', coords:[-39.6330,177.0000], type:'holiday-park', selfContainedOnly:false },
+    { name:'Kennedy Park TOP 10, Napier', coords:[-39.5044,176.8996], type:'holiday-park', selfContainedOnly:false },
+    { name:'Clifton Beach Reserve campground (Cape Kidnappers start)', coords:[-39.6383,176.9982], type:'holiday-park', selfContainedOnly:false },
     { name:'Mangatainoka Hot Springs campsite (DOC, free — walk-in)', link:'https://doc.govt.nz/parks-and-recreation/places-to-go/hawkes-bay/places/kaweka-forest-park/things-to-do/campsites/mangatainoka-campsite', type:'doc-standard', selfContainedOnly:false },
-    { name:'Riverside Motor Camp, Wairoa', coords:[-39.0327,177.4148], link:'https://www.visitwairoa.co.nz/accommodation/riverside-motorcamp', type:'holiday-park', selfContainedOnly:false },
+    { name:'Riverside Motor Camp, Wairoa', coords:[-39.0321,177.4155], link:'https://www.visitwairoa.co.nz/accommodation/riverside-motorcamp', type:'holiday-park', selfContainedOnly:false },
     { name:'Bed and breakfast, Wairoa', coords:[-39.0336,177.4220], type:'lodging', selfContainedOnly:false },
     { name:'Clifton Road Reserve, Te Awanga (self-contained only, max 2 nights)', coords:[-39.6192,176.9606], link:'https://rankers.co.nz/experiences/4260-Clifton_Road_Reserve_Freedom_Camping', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Waikaremoana': [
-    { name:'Waikaremoana Holiday Park (Home Bay)', coords:[-38.7700,177.1030], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/campsites/waikaremoana-holiday-park/', type:'holiday-park', selfContainedOnly:false },
-    { name:'Panekire Hut (Great Walk — pre-book)', coords:[-38.8100,177.0010], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
-    { name:'Waiopaoa Hut (Great Walk — pre-book)', coords:[-38.7900,176.9930], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
-    { name:'Marauiti Hut (Great Walk — pre-book)', coords:[-38.7560,176.9850], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
+    { name:'Waikaremoana Holiday Park (Home Bay)', coords:[-38.7534,177.1556], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/campsites/waikaremoana-holiday-park/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Panekire Hut (Great Walk — pre-book)', coords:[-38.8125,177.0518], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
+    { name:'Waiopaoa Hut (Great Walk — pre-book)', coords:[-38.8090,176.9940], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
+    { name:'Marauiti Hut (Great Walk — pre-book)', coords:[-38.7676,176.9958], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', type:'hut', selfContainedOnly:false },
   ],
   'Gisborne': [
-    { name:'Waikanae Beach TOP 10, Gisborne', coords:[-38.6700,178.0100], type:'holiday-park', selfContainedOnly:false },
-    { name:'Tolaga Bay Holiday Park (by the wharf)', coords:[-38.3800,178.3200], type:'holiday-park', selfContainedOnly:false },
+    { name:'Waikanae Beach TOP 10, Gisborne', coords:[-38.6710,178.0194], type:'holiday-park', selfContainedOnly:false },
+    { name:'Tolaga Bay Holiday Park (by the wharf)', coords:[-38.3821,178.3156], type:'holiday-park', selfContainedOnly:false },
   ],
   'East Cape': [
-    { name:'Te Araroa Holiday Park', coords:[-37.6250,178.3300], type:'holiday-park', selfContainedOnly:false },
-    { name:'Waihau Bay Holiday Park', coords:[-37.6200,177.9300], type:'holiday-park', selfContainedOnly:false },
+    { name:'Te Araroa Holiday Park', coords:[-37.6057,178.3146], type:'holiday-park', selfContainedOnly:false },
+    { name:'Waihau Bay Holiday Park', coords:[-37.6185,177.9489], type:'holiday-park', selfContainedOnly:false },
   ],
   'Wellington': [
-    { name:'Wellington Waterfront Motorhome Park (handy for the ferry)', coords:[-41.2800,174.7800], type:'holiday-park', selfContainedOnly:false },
-    { name:'Wellington TOP 10 (Hutt Park)', coords:[-41.2350,174.9020], type:'holiday-park', selfContainedOnly:false },
-    { name:'Paekākāriki Holiday Park (Kāpiti Coast)', coords:[-40.9700,174.9600], type:'holiday-park', selfContainedOnly:false },
+    { name:'Wellington Waterfront Motorhome Park (handy for the ferry)', coords:[-41.2790,174.7812], type:'holiday-park', selfContainedOnly:false },
+    { name:'Wellington TOP 10 (Hutt Park)', coords:[-41.2352,174.9105], type:'holiday-park', selfContainedOnly:false },
+    { name:'Paekākāriki Holiday Park (Kāpiti Coast)', coords:[-40.9758,174.9635], type:'holiday-park', selfContainedOnly:false },
     { name:'Kāpiti Island lodge (overnight tour only)', coords:[-40.8250,174.9370], link:'https://www.kapitiisland.com/', type:'hut', selfContainedOnly:false },
   ],
   'Wairarapa': [
-    { name:'Martinborough TOP 10', coords:[-41.2160,175.4580], type:'holiday-park', selfContainedOnly:false },
-    { name:'Putangirua Pinnacles DOC campsite', coords:[-41.4470,175.2330], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wairarapa/places/putangirua-pinnacles-scenic-reserve/things-to-do/putangirua-pinnacles-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Holdsworth DOC campsite (Tararua road end)', coords:[-40.8960,175.4740], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wellington-kapiti/places/tararua-forest-park/things-to-do/campsites/holdsworth-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Powell Hut (Tararua — check booking rules)', coords:[-40.8820,175.4180], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wellington-kapiti/places/tararua-forest-park/things-to-do/huts/powell-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Martinborough TOP 10', coords:[-41.2161,175.4517], type:'holiday-park', selfContainedOnly:false },
+    { name:'Putangirua Pinnacles DOC campsite', coords:[-41.4499,175.2238], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wairarapa/places/putangirua-pinnacles-scenic-reserve/things-to-do/putangirua-pinnacles-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Holdsworth DOC campsite (Tararua road end)', coords:[-40.9072,175.4818], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wellington-kapiti/places/tararua-forest-park/things-to-do/campsites/holdsworth-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Powell Hut (Tararua — check booking rules)', coords:[-40.8848,175.4242], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/wellington-kapiti/places/tararua-forest-park/things-to-do/huts/powell-hut/', type:'hut', selfContainedOnly:false },
   ],
   // South Island additions
   'Heaphy': [
-    { name:'Perry Saddle Hut (Heaphy — pre-book)', coords:[-40.8780,172.4000], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'Gouland Downs Hut (Heaphy — pre-book)', coords:[-40.8900,172.3500], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'Saxon Hut (Heaphy — pre-book)', coords:[-40.9200,172.3000], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'James Mackay Hut (Heaphy — pre-book)', coords:[-40.9600,172.2400], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'Lewis Hut (Heaphy — pre-book)', coords:[-41.0250,172.1700], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'Heaphy Hut (Heaphy — pre-book)', coords:[-40.9920,172.1100], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
-    { name:'Kōhaihai DOC campsite (Karamea end)', coords:[-41.1040,172.0960], link:'https://www.doc.govt.nz/heaphytrack', type:'doc-standard', selfContainedOnly:false },
+    { name:'Perry Saddle Hut (Heaphy — pre-book)', coords:[-40.9009,172.4029], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'Gouland Downs Hut (Heaphy — pre-book)', coords:[-40.8906,172.3533], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'Saxon Hut (Heaphy — pre-book)', coords:[-40.8862,172.3082], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'James Mackay Hut (Heaphy — pre-book)', coords:[-40.8860,172.2172], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'Lewis Hut (Heaphy — pre-book)', coords:[-40.9400,172.1479], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'Heaphy Hut (Heaphy — pre-book)', coords:[-40.9867,172.1109], link:'https://www.doc.govt.nz/heaphytrack', type:'hut', selfContainedOnly:false },
+    { name:'Kōhaihai DOC campsite (Karamea end)', coords:[-41.1092,172.1028], link:'https://www.doc.govt.nz/heaphytrack', type:'doc-standard', selfContainedOnly:false },
   ],
   'Karamea': [
-    { name:'Karamea Holiday Park', coords:[-41.2370,172.1080], type:'holiday-park', selfContainedOnly:false },
-    { name:'Kōhaihai DOC campsite (Heaphy end, nīkau palms)', coords:[-41.1040,172.0960], link:'https://www.doc.govt.nz/heaphytrack', type:'doc-standard', selfContainedOnly:false },
+    { name:'Karamea Holiday Park', coords:[-41.2591,172.1064], type:'holiday-park', selfContainedOnly:false },
+    { name:'Kōhaihai DOC campsite (Heaphy end, nīkau palms)', coords:[-41.1092,172.1028], link:'https://www.doc.govt.nz/heaphytrack', type:'doc-standard', selfContainedOnly:false },
   ],
   'Westport': [
-    { name:'Kawatiri Beach TOP 10, Westport', coords:[-41.7430,171.5900], type:'holiday-park', selfContainedOnly:false },
-    { name:'Lyell DOC campsite (Old Ghost Road start, SH6)', coords:[-41.7940,172.0470], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/mokihinui-river-area/things-to-do/tracks/the-old-ghost-road/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Kawatiri Beach TOP 10, Westport', coords:[-41.7496,171.5549], type:'holiday-park', selfContainedOnly:false },
+    { name:'Lyell DOC campsite (Old Ghost Road start, SH6)', coords:[-41.7966,172.0492], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/mokihinui-river-area/things-to-do/tracks/the-old-ghost-road/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Lewis Pass': [
-    { name:'Marble Hill DOC campsite (Springs Junction)', coords:[-42.3710,172.2250], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/lewis-pass-scenic-reserve/things-to-do/campsites/marble-hill-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Kōhanga Atawhai – Manson Nicholls Hut (Lake Daniell)', coords:[-42.3300,172.2500], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/lewis-pass-scenic-reserve/things-to-do/huts/kohanga-atawhai-manson-nicholls-hut/', type:'hut', selfContainedOnly:false },
-    { name:'Boyle DOC campsite (St James)', coords:[-42.5220,172.3880], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/st-james-conservation-area/things-to-do/campsites/boyle-campsite/', type:'doc-standard', selfContainedOnly:false },
-    { name:'Maruia Hot Springs (lodge)', coords:[-42.3820,172.3380], link:'https://www.maruiahotsprings.nz/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Marble Hill DOC campsite (Springs Junction)', coords:[-42.3498,172.2230], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/lewis-pass-scenic-reserve/things-to-do/campsites/marble-hill-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Kōhanga Atawhai – Manson Nicholls Hut (Lake Daniell)', coords:[-42.3050,172.2896], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/lewis-pass-scenic-reserve/things-to-do/huts/kohanga-atawhai-manson-nicholls-hut/', type:'hut', selfContainedOnly:false },
+    { name:'Boyle DOC campsite (St James)', coords:[-42.5166,172.3857], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/st-james-conservation-area/things-to-do/campsites/boyle-campsite/', type:'doc-standard', selfContainedOnly:false },
+    { name:'Maruia Hot Springs (lodge)', coords:[-42.3791,172.3328], link:'https://www.maruiahotsprings.nz/', type:'holiday-park', selfContainedOnly:false },
   ],
 });
 
@@ -2367,7 +2369,7 @@ function getDefaultCampIdx(dayIdx) {
     const hi = sites.findIndex(s => s.name.toLowerCase().includes(hint.toLowerCase()));
     if (hi >= 0) return hi;
   }
-  // Find closest site to last activity coords. A hut only makes sense part-way through
+  // Find closest site to last activity coords, leaving out ones we couldn't match to a real place. A hut only makes sense part-way through
   // a multi-day track, so after a day walk or the walk out, pick somewhere you can drive to.
   const last = acts[acts.length-1];
   const lastCoords = last.coords;
@@ -2376,7 +2378,7 @@ function getDefaultCampIdx(dayIdx) {
   const allWalkIn = sites.every(isWalkIn);
   let best = 0, bestDist = Infinity;
   sites.forEach((s, i) => {
-    if (!s.coords || (!staysOnTrack && !allWalkIn && isWalkIn(s))) return;
+    if (!s.coords || (!staysOnTrack && !allWalkIn && (isWalkIn(s) || s.boatIn || ROUGH_POINTS.has(s.name)))) return;
     const d = haversine(lastCoords, s.coords);
     if (d < bestDist) { bestDist = d; best = i; }
   });
@@ -2732,7 +2734,7 @@ const ACTIVITIES = [
   { id:'alex-knob', coords:[-43.4124,170.1771], name:'Alex Knob Track (Franz Josef)', zone:'Franz Josef', baseZone:'Franz Josef', types:['hike'], dist:17, gain:1200, actHrs:5, driveFromBase:0, notes:'Best alternative to glacier visits. Aerial views of Franz Josef glacier and Southern Alps. Clear weather only — check forecast.', hard:true, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/westland-tai-poutini-national-park/things-to-do/tracks/alex-knob-track/', isNew:true },
   { id:'mt-brown-1', coords:[-42.8596,171.1669], name:'Mt Brown Day 1: Hokitika → Mt Brown Hut', zone:'Hokitika', baseZone:'Hokitika', types:['hike'], dist:7, gain:900, actHrs:3, driveFromBase:0.5, campHint:'Mt Brown Hut', notes:"Friend's personal highlight — Magical, I really recommend this one. Steep climb through beech forest to hut at 900m. Outstanding views of Lake Kaniere and coast. Not a DOC hut — carry tent as backup. Very few people." , hard:true, rec:true, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/hokitika-gorge-scenic-reserve/', isNew:true, multiDay:true, multiDayPart:1, multiDayTotal:2, multiDayGroup:'mt-brown' },
   { id:'mt-brown-2', coords:[-42.8596,171.1669], name:'Mt Brown Day 2: Styx River Loop → out', zone:'Hokitika', baseZone:'Hokitika', types:['hike'], dist:7, gain:0, actHrs:2.5, driveFromBase:0.5, notes:'Loop descent via Styx River — forest and river scenery. Back to Hokitika by mid-morning, leaves afternoon for West Coast driving.', hard:false, rec:true, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/hokitika-gorge-scenic-reserve/', isNew:true, multiDay:true, multiDayPart:2, multiDayTotal:2, multiDayGroup:'mt-brown' },
-  { id:'paparoa', coords:[-42.1146,171.3306], name:'Paparoa Track Section + Pancake Rocks', zone:'Punakaiki', baseZone:'Punakaiki', types:['hike','climb'], dist:10, gain:400, actHrs:3.5, driveFromBase:0, notes:"Newest Great Walk (2019). Wild limestone terrain. Pancake Rocks blowhole 30-min loop. Friend recommends the limestone cragging. Ask locally about crag access.", hard:false, rec:true, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/paparoa-national-park/things-to-do/tracks/pancake-rocks-and-blowholes-walk/', isNew:true },
+  { id:'paparoa', campHint:'Punakaiki Beach', coords:[-42.1146,171.3306], name:'Paparoa Track Section + Pancake Rocks', zone:'Punakaiki', baseZone:'Punakaiki', types:['hike','climb'], dist:10, gain:400, actHrs:3.5, driveFromBase:0, notes:"Newest Great Walk (2019). Wild limestone terrain. Pancake Rocks blowhole 30-min loop. Friend recommends the limestone cragging. Ask locally about crag access.", hard:false, rec:true, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/paparoa-national-park/things-to-do/tracks/pancake-rocks-and-blowholes-walk/', isNew:true },
   // ABEL TASMAN / GOLDEN BAY
   { id:'at-kayak', coords:[-41.0022,173.0063], name:'Abel Tasman — Sea Kayaking', zone:'Marahau', baseZone:'Marahau', types:['paddle'], dist:0, gain:0, actHrs:5, driveFromBase:0, notes:'Half/full day from Marahau. Water taxi to Awaroa then paddle back is best route. Warmest water of the year in Jan–Feb. Abel Tasman Kayaks or Wilsons AT.', hard:false, rec:false, link:'https://www.abeltasmankayaks.co.nz/', isNew:false },
   { id:'at-walk', coords:[-40.9971,173.0053], name:'Abel Tasman Coastal Track Run/Walk', zone:'Marahau', baseZone:'Marahau', types:['run','hike'], dist:26, gain:400, actHrs:5, driveFromBase:0, notes:'Marahau → Anchorage → Bark Bay. Check tide times for estuary crossings. Water taxi return from Bark Bay (~$45) if legs are done. Well-surfaced track.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/nelson-tasman/places/abel-tasman-national-park/things-to-do/tracks/abel-tasman-coast-track/', isNew:false },
@@ -2945,10 +2947,10 @@ const NI_ACTIVITIES = [
   { id:'ni-napier-rest', coords:[-39.4901,176.9181], name:'Napier Rest Day — Art Deco + Marine Parade', zone:'Napier', baseZone:'Napier', types:['scenic'], dist:0, gain:0, actHrs:0, notes:'Napier was rebuilt in Art Deco after the 1931 earthquake — self-guided walk or a guided tour, then the Marine Parade. Restock before heading inland.', hard:false, rec:false, isNew:false },
 
   // ── TE UREWERA: LAKE WAIKAREMOANA ──────────────────────
-  { id:'ni-waikaremoana-1', coords:[-38.7980,177.1203], name:'Lake Waikaremoana Day 1: Onepoto → Panekire Hut', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike'], dist:9, gain:650, actHrs:3.75, driveFromBase:0.25, notes:'Great Walk around the “sea of rippling waters”: 46 km, 3–4 days. Day 1 is the big climb onto the Panekire Bluff with views over the whole lake (DOC ~5h). Huts and campsites must be booked year-round and Tūhoe wardens check bookings in peak season. The track is one-way with ends ~30 km apart — book a water taxi/shuttle. Te Urewera is cared for by Ngāi Tūhoe (Te Uru Taumatua) and is a legal person in its own right.', hard:false, rec:false, book:true, bookNote:'Great Walk huts/campsites + water taxi/shuttle', campHint:'Panekire', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', isNew:false, multiDay:true, multiDayPart:1, multiDayTotal:3, multiDayGroup:'waikaremoana' },
+  { id:'ni-waikaremoana-1', coords:[-38.7980,177.1203], name:'Lake Waikaremoana Day 1: Onepoto → Panekire Hut', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike'], dist:9, gain:650, actHrs:3.75, driveFromBase:0.15, notes:'Great Walk around the “sea of rippling waters”: 46 km, 3–4 days. Day 1 is the big climb onto the Panekire Bluff with views over the whole lake (DOC ~5h). Huts and campsites must be booked year-round and Tūhoe wardens check bookings in peak season. The track is one-way with ends ~30 km apart — book a water taxi/shuttle. Te Urewera is cared for by Ngāi Tūhoe (Te Uru Taumatua) and is a legal person in its own right.', hard:false, rec:false, book:true, bookNote:'Great Walk huts/campsites + water taxi/shuttle', campHint:'Panekire', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', isNew:false, multiDay:true, multiDayPart:1, multiDayTotal:3, multiDayGroup:'waikaremoana' },
   { id:'ni-waikaremoana-2', coords:[-38.7980,177.1203], name:'Lake Waikaremoana Day 2: Panekire → Waiopaoa → Marauiti', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike'], dist:20, gain:200, actHrs:5.5, driveFromBase:0, notes:'Long descent off the bluff then lakeshore bays through old forest (distances approximate — check DOC’s hut-to-hut times). Swims at every beach. Split at Waiopaoa Hut if you prefer the 4-day version.', hard:false, rec:false, campHint:'Marauiti', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', isNew:false, multiDay:true, multiDayPart:2, multiDayTotal:3, multiDayGroup:'waikaremoana' },
   { id:'ni-waikaremoana-3', coords:[-38.7008,177.0656], name:'Lake Waikaremoana Day 3: Marauiti → Hopuruahine', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike'], dist:17, gain:300, actHrs:4.5, driveFromBase:0, notes:'Undulating lakeside forest to the Hopuruahine road end (or a pre-booked water taxi pick-up). Back to Home Bay for a hot shower.', hard:false, rec:false, campHint:'Waikaremoana Holiday Park', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikaremoana-great-walk/', isNew:false, multiDay:true, multiDayPart:3, multiDayTotal:3, multiDayGroup:'waikaremoana' },
-  { id:'ni-panekire-day', coords:[-38.7980,177.1203], name:'Panekire Bluffs Day Walk (from Onepoto)', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike','run'], dist:12, gain:650, actHrs:4.5, driveFromBase:0.25, notes:'If you skip the full Great Walk: climb the first section onto the Panekire Bluff lookouts and back — the best views on the lake. Day walks on the Great Walk need no booking or fee.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/panekire-bluffs/', isNew:false },
+  { id:'ni-panekire-day', coords:[-38.7980,177.1203], name:'Panekire Bluffs Day Walk (from Onepoto)', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike','run'], dist:12, gain:650, actHrs:4.5, driveFromBase:0.15, notes:'If you skip the full Great Walk: climb the first section onto the Panekire Bluff lookouts and back — the best views on the lake. Day walks on the Great Walk need no booking or fee.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/panekire-bluffs/', isNew:false },
   { id:'ni-waikareiti', coords:[-38.7431,177.1628], name:'Lake Waikareiti Walk + Short Falls Walks', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['hike','scenic'], dist:8, gain:250, actHrs:2.25, driveFromBase:0.1, notes:'Beech-forest climb to the clear, island-dotted Lake Waikareiti above the main lake, plus the short Aniwaniwa and Papakorito falls walks. Remote: no fuel and few supplies — fill up in Wairoa or Murupara. SH38 is slow and winding, with ~27 km still unsealed between Aniwaniwa and Mangapapa (last reported) — check your rental terms.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/te-urewera/things-to-do/tracks/lake-waikareiti-walk/', isNew:false },
   { id:'ni-te-urewera-drive', coords:[-38.7538,177.1560], name:'SH38 Te Urewera Drive — past Lake Waikaremoana', zone:'Waikaremoana', baseZone:'Waikaremoana', types:['scenic'], dist:0, gain:0, actHrs:0, driveFromBase:0, notes:'The slow, winding forest road from Wairoa past the lake to Murupara, partly unsealed. Drive time is counted as transit. See the Roads tab for conditions and rental terms.', hard:false, rec:false, isNew:false },
 
@@ -3102,23 +3104,13 @@ function getDayActs(dayId){ return (state.scheduled[dayId]||[]).map(getAct).filt
 // Find zone of prev day with activities
 // ── GOOGLE MAPS LINKS ──
 // Built-in activities all point at where you park (checked against OSRM, Dec 2026), so they get
-// directions. These campsites are more than 500 m from any road, or just roughly placed.
-// Directions to the point could end somewhere wrong, so open a search for the name instead.
+// directions, and so do campsites. These few couldn't be matched to a real campsite of that name,
+// so directions could end somewhere wrong: open a search for the name instead.
 const ROUGH_POINTS = new Set([
-  'Lake Alexandrina Camp ($20/pp, honesty box)', 'Lake Pukaki freedom camp', 'Peel Forest DOC Campsite ($8/pp)',
-  'Glentanner Park (holiday park)', 'Raspberry Flat DOC Campsite ($8/pp)', 'Cameron Flat DOC Campsite ($8/pp)',
-  'Cascade Creek DOC Camp ($8/pp — near Divide/Homer)', 'Knobs Flat DOC Camp ($8/pp)',
-  'Henry Creek DOC Camp (self-contained only)', 'Haast Beach Holiday Park (DOC)', 'Davis Flat DOC Campsite',
-  'Makarora Tourist Park', 'Lake Gault DOC Camp (self-contained only)',
-  'Anchorage DOC Campsite (water taxi access)', 'West Bay DOC Campsite ($8/pp)', 'Anakiwa DOC Campsite',
-  'Klondyke Corner DOC Campsite ($8/pp)', 'Muriwai Beach Motor Camp', 'Uretiti Beach DOC campsite (Bream Bay)',
-  'Urupukapuka Island DOC campsites (ferry access, book)', 'Kauaeranga Valley DOC roadside campsites',
-  'Dickson Holiday Park, Thames', 'Long Bay Motor Camp, Coromandel',
-  'Hot Water Beach DOC campsite, Lake Tarawera (walk/boat in — book)', 'Mangahuia DOC campsite (SH47)',
-  'Marokopa Campground (coast)', 'Lake Karapiro Camp',
-  'Clifton Beach Reserve campground (Cape Kidnappers start)', 'Waikaremoana Holiday Park (Home Bay)',
-  'Holdsworth DOC campsite (Tararua road end)', 'Kōhaihai DOC campsite (Karamea end)',
-  'Kōhaihai DOC campsite (Heaphy end, nīkau palms)', 'Marble Hill DOC campsite (Springs Junction)',
+  'Flock Hill Station DOC Camp (free, basic)', 'Castle Hill Village freedom camp', 'Darfield Camping Ground',
+  'Glenorchy DOC Campsite (lakeside, $15/pp)', 'Davis Flat DOC Campsite', 'Lake Gault DOC Camp (self-contained only)',
+  'Tata Beach freedom camp (self-contained only)', 'Anakiwa DOC Campsite',
+  'Wellington Waterfront Motorhome Park (handy for the ferry)',
 ]);
 function mapsLink(name, coords, id) {
   const enc = encodeURIComponent;

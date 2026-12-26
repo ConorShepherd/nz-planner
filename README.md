@@ -139,9 +139,10 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - During the trip the app opens on today's card (NZ time) with the other days closed; `📅 Today` in the header jumps back to it
 
 ### Google Maps Links
-- Each open activity and the chosen campsite has `🧭 Directions`; campsites in `ROUGH_POINTS` (over 500 m from a road) and custom activities get `📍 Find on Google Maps`, a search by name
+- Each open activity and the chosen campsite has `🧭 Directions`; campsites in `ROUGH_POINTS` (no real campsite of that name found) and custom activities get `📍 Find on Google Maps`, a search by name
 - An activity's `coords` is where you park: trailhead, car park, ferry terminal or tour check-in, never the summit, hut or island. Days part-way along a track use the place the van is left. Set `driveFromBase` to match
-- When adding a campsite that is off the road network, add its name to `ROUGH_POINTS`
+- A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
+- If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
 ### Activity Catalogue — 217 activities across 49 zones
 - 120 North Island, 97 South Island (incl. the ferry item)
