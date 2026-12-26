@@ -2007,7 +2007,7 @@ async function osrmRoute(waypoints) {
 
 // ═══════════════════════════════════════════════════════
 // CAMPSITES — zone-keyed, with self-contained flag
-// types: 'holiday-park' | 'doc-standard' | 'doc-freedom' | 'hut'
+// types: 'holiday-park' | 'doc-standard' | 'doc-freedom' | 'hut' | 'lodging'
 // selfContainedOnly: true = not available to non-self-contained vehicles
 // ═══════════════════════════════════════════════════════
 const CAMPSITES = {
@@ -2193,6 +2193,7 @@ Object.assign(CAMPSITES, {
     { name:'Pinnacles Hut (DOC — pre-book)', coords:[-37.0670,175.6660], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/coromandel/places/coromandel-forest-park/things-to-do/pinnacles-hut/', type:'hut', selfContainedOnly:false },
     { name:'Dickson Holiday Park, Thames', coords:[-37.1180,175.5370], type:'holiday-park', selfContainedOnly:false },
     { name:'Miranda Holiday Park (near the shorebirds)', coords:[-37.2050,175.3357], type:'holiday-park', selfContainedOnly:false },
+    { name:'Kaiaua — Hauraki Rail Trail start (free, tents OK, max 2 nights)', coords:[-37.1010,175.2991], link:'https://rankers.co.nz/experiences/11687-Hauraki_Rail_Trail_Terminus_East_Coast_Road_Kaiaua_Overnight_Campervan_Parking', type:'doc-freedom', selfContainedOnly:false },
     { name:'Rays Rest reserve, Kaiaua (self-contained only, max 2 nights)', coords:[-37.1557,175.3083], link:'https://rankers.co.nz/experiences/4498-Rays_Rest_Camping_Reserve_Kaiaua', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Coromandel Town': [
@@ -2216,6 +2217,7 @@ Object.assign(CAMPSITES, {
     { name:'Blue Lake TOP 10 (Tikitapu)', coords:[-38.1960,176.3290], type:'holiday-park', selfContainedOnly:false },
     { name:'Hot Water Beach DOC campsite, Lake Tarawera (walk/boat in — book)', coords:[-38.2340,176.4740], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/bay-of-plenty/places/lake-tarawera-scenic-reserve/things-to-do/hot-water-beach-campsite/', type:'doc-standard', selfContainedOnly:false },
     { name:'Skips Hut (Moerangi Track — DOC hut ticket)', coords:[-38.7234,176.7995], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/huts/skips-hut-whangatawhia/', type:'hut', selfContainedOnly:false },
+    { name:'Sanctuary campsite, Whirinaki (DOC, free — basic)', coords:[-38.6633,176.7279], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/east-coast/places/whirinaki-te-pua-a-tane-conservation-park/things-to-do/campsites/sanctuary-campsite/', type:'doc-standard', selfContainedOnly:false },
   ],
   'Taupo': [
     { name:'Taupō DeBretts Spa Resort (hot pools on site)', coords:[-38.7020,176.1000], type:'holiday-park', selfContainedOnly:false },
@@ -2251,6 +2253,7 @@ Object.assign(CAMPSITES, {
     { name:'Clifton Beach Reserve campground (Cape Kidnappers start)', coords:[-39.6330,177.0000], type:'holiday-park', selfContainedOnly:false },
     { name:'Mangatainoka Hot Springs campsite (DOC, free — walk-in)', link:'https://doc.govt.nz/parks-and-recreation/places-to-go/hawkes-bay/places/kaweka-forest-park/things-to-do/campsites/mangatainoka-campsite', type:'doc-standard', selfContainedOnly:false },
     { name:'Riverside Motor Camp, Wairoa', coords:[-39.0327,177.4148], link:'https://www.visitwairoa.co.nz/accommodation/riverside-motorcamp', type:'holiday-park', selfContainedOnly:false },
+    { name:'Bed and breakfast, Wairoa', coords:[-39.0336,177.4220], type:'lodging', selfContainedOnly:false },
     { name:'Clifton Road Reserve, Te Awanga (self-contained only, max 2 nights)', coords:[-39.6192,176.9606], link:'https://rankers.co.nz/experiences/4260-Clifton_Road_Reserve_Freedom_Camping', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Waikaremoana': [
@@ -3652,7 +3655,7 @@ function renderDays(){
     if(hasActs&&!isFly){
       const campOptions = getDayCampOptions(i);
       const selIdx = getEffectiveCampIdx(i);
-      const typeIcon = { 'holiday-park':'🏕', 'doc-standard':'⛺', 'doc-freedom':'🌿', 'hut':'🏠' };
+      const typeIcon = { 'holiday-park':'🏕', 'doc-standard':'⛺', 'doc-freedom':'🌿', 'hut':'🏠', 'lodging':'🛏' };
       if(campOptions.length === 0) {
         html+=`<div class="day-camp" style="color:var(--text3)">⛺ No camp data for this zone</div>`;
       } else if(campOptions.length === 1) {
