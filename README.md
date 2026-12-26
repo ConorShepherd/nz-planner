@@ -236,7 +236,7 @@ Island days: each day is N, S or X (crossing). Empty days take the island you're
 - Loading remote state also refreshes the header title (start/end island)
 
 ### Route Map
-- CartoDB dark tiles, Leaflet 1.9.4; default view centred on the whole country (−41.0, 173.5, zoom 5)
+- OpenStreetMap standard tiles (no API key), Leaflet 1.9.4; default view centred on the whole country (−41.0, 173.5, zoom 5)
 - Route line: start airport → numbered zone pins (first scheduled occurrence) → end airport, dashed green
 - Square markers: blue = start, gold = end
 - Zone coords from `ZONE_COORDS`, falling back to `BASE_COORDS` (`zc()`)

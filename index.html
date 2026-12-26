@@ -1020,6 +1020,8 @@ body {
   min-height: 300px;
   background: var(--bg);
 }
+#trip-map .leaflet-control-attribution { background: rgba(13,26,16,0.8); color: var(--text2); }
+#trip-map .leaflet-control-attribution a { color: var(--text2); }
 .map-legend {
   position: absolute;
   bottom: 16px;
@@ -1885,7 +1887,7 @@ body {
     <div id="trip-map"></div>
     <div class="map-legend">
       <div class="map-legend-item"><div class="map-legend-dot" style="background:#78c848"></div>Planned stop</div>
-      <div class="map-legend-item"><div class="map-legend-dot" style="background:rgba(120,200,72,0.4);border:1px solid #78c848"></div>Route</div>
+      <div class="map-legend-item"><div class="map-legend-dot" style="background:#2f7d12"></div>Route</div>
       <div class="map-legend-item"><div class="map-legend-dot" style="background:#48a8c0;border-radius:2px"></div>Start</div>
       <div class="map-legend-item"><div class="map-legend-dot" style="background:#d4b040;border-radius:2px"></div>End</div>
     </div>
@@ -4781,8 +4783,12 @@ function createMap() {
     zoomControl: true,
     attributionControl: false,
   });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  // Top right, because the legend sits along the bottom
+  L.control.attribution({ position: 'topright', prefix: false }).addTo(mapInstance);
+  // OpenStreetMap's own tiles need no API key
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
   }).addTo(mapInstance);
   mapInitialised = true;
   renderMap();
@@ -4824,9 +4830,9 @@ function renderMap() {
   if (orderedZones.length >= 1) {
     const latlngs = [zc(startZone()), ...orderedZones.map(z => zc(z.zone)), zc(endZone())].filter(Boolean);
     const line = L.polyline(latlngs, {
-      color: '#78c848',
-      weight: 2,
-      opacity: 0.5,
+      color: '#2f7d12',
+      weight: 3,
+      opacity: 0.9,
       dashArray: '6 4',
     }).addTo(mapInstance);
     mapLayers.push(line);
@@ -4844,11 +4850,11 @@ function renderMap() {
   orderedZones.forEach((z, idx) => {
     const coord = zc(z.zone);
     const color = '#78c848';
-    const size = 11;
+    const size = 16;
 
     const icon = L.divIcon({
       className: '',
-      html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:2px solid rgba(255,255,255,0.3);box-shadow:0 0 8px rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:7px;color:rgba(0,0,0,0.7);font-weight:bold">${idx+1}</div>`,
+      html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};box-sizing:border-box;border:1px solid #1c4a0c;box-shadow:0 0 4px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:9px;color:#0d1a10;font-weight:bold">${idx+1}</div>`,
       iconSize: [size, size],
       iconAnchor: [size/2, size/2],
     });
