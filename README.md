@@ -135,6 +135,13 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - Multi-day tracks auto-select their overnight hut/camp via `campHint`
 - **No locked days** — all days freely editable
 
+### Today
+- During the trip the app opens on today's card (NZ time) with the other days closed; `📅 Today` in the header jumps back to it
+
+### Google Maps Links
+- Each open activity and the chosen campsite has `🧭 Directions`; points in `ROUGH_POINTS` (over 500 m from a road) and custom activities get `📍 Find on Google Maps`, a search by name
+- When adding a place that is off the road network, add its id (or campsite name) to `ROUGH_POINTS`
+
 ### Activity Catalogue — 217 activities across 49 zones
 - 120 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
