@@ -601,6 +601,10 @@ body {
   border-radius: 20px;
   margin-top: 2px;
 }
+.maps-link { font-size: 11px; padding: 5px 11px; margin-top: 4px; }
+.day-card { scroll-margin-top: 8px; }
+.day-card.today { border-color: var(--accent); }
+.today-lbl { color: var(--accent); font-weight: 500; }
 .act-detail-link:hover { border-color: rgba(72,168,192,0.6); }
 .sched-item.expanded { border-color: var(--border2); }
 
@@ -1318,6 +1322,7 @@ body {
       <div class="sync-dot" id="sync-dot"></div>
       <span id="sync-label">Connect &amp; Share</span>
     </div>
+    <div class="csv-pill" id="today-btn" onclick="goToToday()" style="display:none">📅 Today</div>
     <div class="csv-pill" onclick="exportCSV()" title="Export plan to CSV">⬇ Export CSV</div>
     <label class="csv-pill" title="Import plan from CSV">⬆ Import CSV<input type="file" accept=".csv" id="csv-import-input" style="display:none" onchange="importCSV(event)"></label>
   </div>
@@ -3091,6 +3096,77 @@ function isScheduledOnDay(id, dayId){ return (state.scheduled[dayId]||[]).includ
 function getDayActs(dayId){ return (state.scheduled[dayId]||[]).map(getAct).filter(Boolean); }
 
 // Find zone of prev day with activities
+// ── GOOGLE MAPS LINKS ──
+// These map points are more than 500 m from any road (checked against OSRM, Dec 2026): summits,
+// huts, islands, or just roughly placed. Directions to the point could end somewhere wrong, so
+// open a search for the name instead.
+const ROUGH_POINTS = new Set([
+  'mt-wakefield', 'upper-hopkins', 'upper-hopkins-2', 'hospital-flat', 'rob-roy', 'brewster',
+  'routeburn-run', 'earnslaw', 'key-summit', 'dusky-track', 'wellcome-flat-1', 'wellcome-flat-2', 'fox-peak',
+  'mt-brown-1', 'mt-brown-2', 'temple-kelly', 'lake-rotoiti-circuit', 'queen-charlotte-day', 'peel-forest',
+  'tekapo-lake-alexandrina', 'lake-pukaki', 'isthmus-peak', 'okarito-kayak', 'okarito-kiwi',
+  'wharariki-beach', 'cape-farewell-horses', 'farewell-spit', 'abel-tasman-north-kayak', 'travers-valley',
+  'sandfly-bay-penguins', 'qct-ridge-torea-anakiwa', 'tablelands-kahurangi', 'mt-arthur-summit',
+  'ni-rangitoto', 'ni-tiritiri', 'ni-mangawhai', 'ni-cape-brett-1', 'ni-cape-brett-2', 'ni-urupukapuka',
+  'ni-cape-reinga', 'ni-te-paki-dunes', 'ni-hokianga', 'ni-pinnacles', 'ni-new-chums', 'ni-cathedral-cove',
+  'ni-moerangi-1', 'ni-moerangi-2', 'ni-moerangi-3', 'ni-mine-bay', 'ni-kawakawa-bay', 'ni-great-lake-trail',
+  'ni-waitonga-mangawhero', 'ni-whanganui-2', 'ni-karioi', 'ni-bridal-veil', 'ni-kidnappers-walk',
+  'ni-kaweka-1', 'ni-waikaremoana-1', 'ni-waikaremoana-2', 'ni-panekire-day', 'ni-waikareiti',
+  'ni-te-urewera-drive', 'ni-rere', 'ni-cooks-cove', 'ni-kapiti-2', 'ni-matiu', 'ni-holdsworth', 'ni-pukaha',
+  'ni-remutaka', 'si-heaphy-1', 'si-heaphy-2', 'si-heaphy-3', 'si-heaphy-4', 'si-scotts-beach', 'si-oparara',
+  'si-charming-creek', 'si-lake-daniell', 'Lake Alexandrina Camp ($20/pp, honesty box)',
+  'Lake Pukaki freedom camp', 'Peel Forest DOC Campsite ($8/pp)', 'Glentanner Park (holiday park)',
+  'Raspberry Flat DOC Campsite ($8/pp)', 'Cameron Flat DOC Campsite ($8/pp)',
+  'Cascade Creek DOC Camp ($8/pp — near Divide/Homer)', 'Knobs Flat DOC Camp ($8/pp)',
+  'Henry Creek DOC Camp (self-contained only)', 'Haast Beach Holiday Park (DOC)', 'Davis Flat DOC Campsite',
+  'Makarora Tourist Park', 'Lake Gault DOC Camp (self-contained only)',
+  'Anchorage DOC Campsite (water taxi access)', 'West Bay DOC Campsite ($8/pp)', 'Anakiwa DOC Campsite',
+  'Klondyke Corner DOC Campsite ($8/pp)', 'Muriwai Beach Motor Camp',
+  'Uretiti Beach DOC campsite (Bream Bay)', 'Urupukapuka Island DOC campsites (ferry access, book)',
+  'Kauaeranga Valley DOC roadside campsites', 'Dickson Holiday Park, Thames',
+  'Long Bay Motor Camp, Coromandel', 'Hot Water Beach DOC campsite, Lake Tarawera (walk/boat in — book)',
+  'Mangahuia DOC campsite (SH47)', 'Marokopa Campground (coast)', 'Lake Karapiro Camp',
+  'Clifton Beach Reserve campground (Cape Kidnappers start)', 'Waikaremoana Holiday Park (Home Bay)',
+  'Holdsworth DOC campsite (Tararua road end)', 'Kōhaihai DOC campsite (Karamea end)',
+  'Kōhaihai DOC campsite (Heaphy end, nīkau palms)', 'Marble Hill DOC campsite (Springs Junction)',
+]);
+function mapsLink(name, coords, id) {
+  const enc = encodeURIComponent;
+  if (coords && !ROUGH_POINTS.has(id || name)) {
+    return { label: '🧭 Directions ↗', url: `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${coords[0]},${coords[1]}` };
+  }
+  // "Cape Brett Day 1: Rāwhiti → Hut" → "Cape Brett"
+  const place = name.split(/ — |: | \(/)[0].replace(/\s+Day \d+$/i, '').replace(/[^\p{L}\p{N}\s'’,.&+-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return { label: '📍 Find on Google Maps ↗', url: `https://www.google.com/maps/search/?api=1&query=${enc(place + ', New Zealand')}` };
+}
+function mapsButton(name, coords, id) {
+  const m = mapsLink(name, coords, id);
+  return `<a class="act-detail-link maps-link" href="${m.url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${m.label}</a>`;
+}
+
+// ── TODAY ──
+// The trip runs on New Zealand time, whatever the phone is set to
+function getTodayIdx() {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date()).split('-').map(Number);
+  return DAYS.findIndex(x => x.date.getFullYear() === y && x.date.getMonth() === m - 1 && x.date.getDate() === d);
+}
+// Open today's card, close the rest, and bring it to the top of the screen
+let shownToday = -1;
+function goToToday() {
+  const i = getTodayIdx();
+  if (i < 0) return;
+  shownToday = i;
+  switchTab('plan');
+  state.expandedDays = new Set([`day-${i}`]);
+  renderDays();
+  fetchDayDrive(i);
+  document.getElementById(`card-day-${i}`)?.scrollIntoView({ block: 'start' });
+}
+function updateTodayButton() {
+  document.getElementById('today-btn').style.display = getTodayIdx() < 0 ? 'none' : '';
+}
+
 function getPrevZone(dayIdx) {
   for(let i=dayIdx-1;i>=0;i--){
     const acts=getDayActs(`day-${i}`);
@@ -3554,6 +3630,7 @@ function typeTag(t){ return `<span class="tag tag-${t}">${t}</span>`; }
 
 function renderDays(){
   const container=document.getElementById('days-container');
+  const todayIdx=getTodayIdx();
   let html='';
 
   for(let i=0;i<tripConfig.numDays;i++){
@@ -3578,13 +3655,14 @@ function renderDays(){
     else if(hasActs) summaryText=acts.map(a=>a.name).join(' + ');
     else summaryText='Tap to add activities';
 
-    let cardCls=`day-card${expanded?' expanded':''}${hasWarn?' has-warn':''}${day.isFly?' fly-day':''}`;
+    const isToday=i===todayIdx;
+    let cardCls=`day-card${isToday?' today':''}${expanded?' expanded':''}${hasWarn?' has-warn':''}${day.isFly?' fly-day':''}`;
 
     html+=`<div class="${cardCls}" id="card-${day.id}" data-day="${day.id}" data-day-idx="${i}">
       <div class="day-header" data-day="${day.id}">
         <div class="day-num-badge${hasActs?' active':''}">${day.dayNum}</div>
         <div class="day-info">
-          <div class="day-label">${day.dayName} ${day.month}${(()=>{const h=getHoliday(day.date);return h?` · <span class="hol-lbl">${h.short}</span>`:'';})()}${i===0&&tripConfig.arrivalAirport?` · ✈ ${tripConfig.arrivalAirport}`:''}</div>
+          <div class="day-label">${isToday?'<span class="today-lbl">Today</span> · ':''}${day.dayName} ${day.month}${(()=>{const h=getHoliday(day.date);return h?` · <span class="hol-lbl">${h.short}</span>`:'';})()}${i===0&&tripConfig.arrivalAirport?` · ✈ ${tripConfig.arrivalAirport}`:''}</div>
           <div class="day-summary">${summaryText}</div>
         </div>
         <div class="day-load-wrap">
@@ -3631,6 +3709,7 @@ function renderDays(){
           ${a.notes?`<div class="act-detail-notes">${a.notes}</div>`:''}
           ${(a.camps&&a.camps.length)?`<div class="act-detail-camp">${a.camps.map(c=>`⛺ ${c.name} <a href="${c.link}" target="_blank" rel="noopener" style="color:#70c8e0;font-size:9px;border:1px solid rgba(72,168,192,0.25);padding:1px 7px;border-radius:20px;text-decoration:none">book ↗</a>`).join('<br>')}</div>`:''}
           ${a.link?`<a class="act-detail-link" href="${a.link}" target="_blank" rel="noopener">🔗 DOC / booking page ↗</a>`:''}
+          ${a.id==='ni-ferry'?'':mapsButton(a.name, a.coords, a.id)}
           <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
             <textarea class="user-note-textarea" placeholder="Your notes…" data-note-id="${a.id}" style="min-height:44px">${state.userNotes[a.id]||''}</textarea>
           </div>
@@ -3671,8 +3750,10 @@ function renderDays(){
         const c = campOptions[0];
         html+=`<div class="day-camp">${typeIcon[c.type]||'⛺'} <span>${c.name}</span>
           ${c.link?`<a href="${c.link}" target="_blank" rel="noopener" style="color:#70c8e0;font-family:var(--mono);font-size:9px;border:1px solid rgba(72,168,192,0.25);padding:1px 7px;border-radius:20px;text-decoration:none;margin-left:4px">book ↗</a>`:''}
+          ${isWalkIn(c)?'':mapsButton(c.name, c.coords)}
         </div>`;
       } else {
+        const chosen = campOptions[selIdx];
         html+=`<div class="day-camp" style="flex-direction:column;align-items:flex-start;gap:6px">
           <div style="font-family:var(--mono);font-size:9px;color:var(--text3);letter-spacing:1px">⛺ SLEEPING AT</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
@@ -3684,6 +3765,7 @@ function renderDays(){
               display:inline-flex;align-items:center;gap:5px;
             ">${typeIcon[c.type]||'⛺'} ${c.name}${ci===selIdx?' ✓':''}${c.link?`<a href="${c.link}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#70c8e0;font-size:8px;text-decoration:none;opacity:0.8;margin-left:3px">↗</a>`:''}</button>`).join('')}
           </div>
+          ${chosen&&!isWalkIn(chosen)?mapsButton(chosen.name, chosen.coords):''}
         </div>`;
       }
     }
@@ -4346,6 +4428,7 @@ function mergeDay(b = [], m = [], t = []) {
 function mergePlans(base, mine, theirs) {
   const byId = list => Object.fromEntries((list || []).map(a => [a.id, a]));
   const out = { ...theirs };
+  delete out.expandedDays; // older versions shared which days were open
   for (const k of ['tripConfig', 'driveEve', 'selectedCamp', 'userNotes', 'booked']) {
     out[k] = mergeKeys(base[k], mine[k], theirs[k]);
   }
@@ -4385,13 +4468,16 @@ async function syncNow() {
       const mine = clonePlan(getSerializableState());
       const merged = mergePlans(sync.base, mine, theirs);
       const tidyTheirs = mergePlans(theirs, theirs, theirs);
-      const theirsChanged = !samePlan(merged, mergePlans(mine, mine, mine));
+      // Only compare what this app puts on screen, not extra fields saved by another version
+      const onScreen = Object.fromEntries(Object.keys(mine).map(k => [k, merged[k]]));
+      const theirsChanged = !samePlan(onScreen, mergePlans(mine, mine, mine));
       const mineChanged = !samePlan(merged, tidyTheirs);
 
       if (theirsChanged) {
         const firstLoad = !sync.loaded;
         replacePlan(merged);
-        if (!firstLoad) showToast('Partner updated the plan ✓');
+        if (firstLoad) goToToday();
+        else showToast('Partner updated the plan ✓');
       }
       sync.loaded = true;
 
@@ -4645,6 +4731,7 @@ function replacePlan(plan) {
   state.userNotes = p.userNotes || {};
   state.booked = p.booked || {};
   updateTripTitle();
+  updateTodayButton();
   renderAll();
   fetchAllDrives();
 }
@@ -4931,6 +5018,12 @@ renderAll();
 state.expandedDays.add('day-0');
 renderDays();
 reopenPlan();
+// Start on today, and again if the app is still open the next day
+updateTodayButton();
+if (sync.loaded) goToToday();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sync.loaded && getTodayIdx() !== shownToday) goToToday();
+});
 
 // Run after full DOM is parsed (wizard HTML is below this script block)
 document.addEventListener('DOMContentLoaded', () => {
@@ -5059,6 +5152,7 @@ function wizardFinish() {
   buildDays();
   updateTripTitle();
   lsSet(LS_CONFIG_KEY, '1');
+  updateTodayButton();
   hideWizard();
   renderAll();
   if(typeof debouncedSave === 'function') debouncedSave();
