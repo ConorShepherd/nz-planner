@@ -2007,7 +2007,7 @@ async function osrmRoute(waypoints) {
 
 // ═══════════════════════════════════════════════════════
 // CAMPSITES — zone-keyed, with self-contained flag
-// types: 'holiday-park' | 'doc-standard' | 'doc-freedom' | 'hut'
+// types: 'holiday-park' | 'doc-standard' | 'doc-freedom' | 'hut' | 'lodging'
 // selfContainedOnly: true = not available to non-self-contained vehicles
 // ═══════════════════════════════════════════════════════
 const CAMPSITES = {
@@ -2252,6 +2252,7 @@ Object.assign(CAMPSITES, {
     { name:'Clifton Beach Reserve campground (Cape Kidnappers start)', coords:[-39.6330,177.0000], type:'holiday-park', selfContainedOnly:false },
     { name:'Mangatainoka Hot Springs campsite (DOC, free — walk-in)', link:'https://doc.govt.nz/parks-and-recreation/places-to-go/hawkes-bay/places/kaweka-forest-park/things-to-do/campsites/mangatainoka-campsite', type:'doc-standard', selfContainedOnly:false },
     { name:'Riverside Motor Camp, Wairoa', coords:[-39.0327,177.4148], link:'https://www.visitwairoa.co.nz/accommodation/riverside-motorcamp', type:'holiday-park', selfContainedOnly:false },
+    { name:'Bed and breakfast, Wairoa', coords:[-39.0336,177.4220], type:'lodging', selfContainedOnly:false },
     { name:'Clifton Road Reserve, Te Awanga (self-contained only, max 2 nights)', coords:[-39.6192,176.9606], link:'https://rankers.co.nz/experiences/4260-Clifton_Road_Reserve_Freedom_Camping', type:'doc-freedom', selfContainedOnly:true },
   ],
   'Waikaremoana': [
@@ -3653,7 +3654,7 @@ function renderDays(){
     if(hasActs&&!isFly){
       const campOptions = getDayCampOptions(i);
       const selIdx = getEffectiveCampIdx(i);
-      const typeIcon = { 'holiday-park':'🏕', 'doc-standard':'⛺', 'doc-freedom':'🌿', 'hut':'🏠' };
+      const typeIcon = { 'holiday-park':'🏕', 'doc-standard':'⛺', 'doc-freedom':'🌿', 'hut':'🏠', 'lodging':'🛏' };
       if(campOptions.length === 0) {
         html+=`<div class="day-camp" style="color:var(--text3)">⛺ No camp data for this zone</div>`;
       } else if(campOptions.length === 1) {
