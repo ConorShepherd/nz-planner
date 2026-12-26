@@ -134,8 +134,8 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - Multi-day tracks auto-select their overnight hut/camp via `campHint`
 - **No locked days** — all days freely editable
 
-### Activity Catalogue — 207 activities across 49 zones
-- 110 North Island, 97 South Island (incl. the ferry item)
+### Activity Catalogue — 217 activities across 49 zones
+- 120 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
 ### Campsite System
@@ -284,7 +284,7 @@ Mackenzie → Peel Forest → Lewis Pass → Hanmer → Kaikoura → Arthurs Pas
 
 ---
 
-## Activity Index (207 activities)
+## Activity Index (217 activities)
 
 Zone strings use ASCII — no macrons (`'Kaikoura'` not `'Kaikōura'`, `'Taupo'` not `'Taupō'`).
 ID prefixes: `ni-` = North Island (plus the ferry), `si-` = South Island NW additions (Oct 2026), unprefixed = March 2026 South Island catalogue.
@@ -292,23 +292,23 @@ Full details (coords, dist, gain, hours, notes, links) live in `ACTIVITIES`, `NI
 
 Markers: ¹ hard · ² book ahead · ³ LOTR
 
-### North Island (110)
+### North Island (120)
 | Zone | # | Activity IDs |
 |---|---|---|
-| Auckland | 9 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest` |
+| Auckland | 11 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder` |
 | Whangarei | 5 | `ni-mangawhai`, `ni-waipu-caves`, `ni-bream-head`, `ni-poor-knights`², `ni-abbey-caves` |
 | Bay of Islands | 6 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri` |
 | Far North | 2 | `ni-cape-reinga`, `ni-te-paki-dunes` |
 | Kauri Coast | 4 | `ni-tane-mahuta`, `ni-trounson-kiwi`, `ni-kai-iwi`, `ni-hokianga` |
-| Thames | 2 | `ni-pinnacles`¹², `ni-karangahake` |
+| Thames | 3 | `ni-pinnacles`¹², `ni-karangahake`, `ni-miranda` |
 | Coromandel Town | 3 | `ni-coastal-walkway`, `ni-new-chums`, `ni-driving-creek`² |
 | Hahei | 4 | `ni-cathedral-cove`, `ni-cathedral-kayak`², `ni-hot-water-beach`, `ni-tairua` |
-| Tauranga | 2 | `ni-mauao`, `ni-mclaren-glowworm`² |
-| Rotorua | 12 | `ni-redwoods-mtb`, `ni-redwoods-run`, `ni-waiotapu`, `ni-tarawera-trail`², `ni-kaituna`², `ni-mt-tarawera`², `ni-waimangu`, `ni-whakarewarewa`, `ni-rotorua-rest`, `ni-blue-lake`, `ni-whirinaki`, `ni-hobbiton`²³ |
+| Tauranga | 3 | `ni-mauao`, `ni-mclaren-glowworm`², `ni-te-puna-walkway` |
+| Rotorua | 15 | `ni-redwoods-mtb`, `ni-redwoods-run`, `ni-waiotapu`, `ni-tarawera-trail`², `ni-kaituna`², `ni-mt-tarawera`², `ni-waimangu`, `ni-whakarewarewa`, `ni-rotorua-rest`, `ni-blue-lake`, `ni-whirinaki`, `ni-moerangi-1`, `ni-moerangi-2`¹, `ni-moerangi-3`, `ni-hobbiton`²³ |
 | East Cape | 2 | `ni-east-cape-lh`, `ni-pacific-coast` |
 | Gisborne | 2 | `ni-rere`, `ni-cooks-cove` |
-| Waikaremoana | 5 | `ni-waikaremoana-1`², `ni-waikaremoana-2`, `ni-waikaremoana-3`, `ni-panekire-day`, `ni-waikareiti` |
-| Napier | 5 | `ni-gannet-safari`², `ni-kidnappers-walk`, `ni-te-mata`, `ni-hb-trails`, `ni-napier-rest` |
+| Waikaremoana | 6 | `ni-waikaremoana-1`², `ni-waikaremoana-2`, `ni-waikaremoana-3`, `ni-panekire-day`, `ni-waikareiti`, `ni-te-urewera-drive` |
+| Napier | 7 | `ni-gannet-safari`², `ni-kidnappers-walk`, `ni-kaweka-1`, `ni-kaweka-2`, `ni-te-mata`, `ni-hb-trails`, `ni-napier-rest` |
 | Taupo | 5 | `ni-huka-trail`, `ni-mine-bay`², `ni-kawakawa-bay`¹, `ni-great-lake-trail`, `ni-taupo-rest` |
 | Tongariro | 12 | `ni-tac`¹²³, `ni-tama-lakes`, `ni-taranaki-falls`, `ni-silica-rapids`, `ni-ruapehu-crater`¹, `ni-waitonga-mangawhero`³, `ni-old-coach-road`, `ni-whanganui-1`², `ni-whanganui-2`, `ni-whanganui-3`, `ni-bridge-to-nowhere`², `ni-tnc`¹² |
 | Wharepapa | 3 | `ni-froggatt`¹, `ni-waipari`, `ni-maungatautari` |
@@ -350,7 +350,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Castle Hill | 1 | `castle-hill` |
 
 ### Multi-day groups
-`upper-hopkins`, `wellcome-flat`, `mt-brown`, `cape-brett`, `whanganui` (3-day Whanganui Journey canoe), `waikaremoana` (3-day Great Walk), `kapiti` (overnight), `heaphy` (4-day Great Walk)
+`upper-hopkins`, `wellcome-flat`, `mt-brown`, `cape-brett`, `whanganui` (3-day Whanganui Journey canoe), `waikaremoana` (3-day Great Walk), `kapiti` (overnight), `kaweka` (overnight hot-springs loop), `moerangi` (3-day MTB from Skips Hut), `heaphy` (4-day Great Walk)
 
 ### Notable changes to existing South Island activities
 - Notes rewritten for a Dec–Jan summer trip (snow, water temps, closures)
