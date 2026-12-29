@@ -144,7 +144,7 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
 - If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
-### Activity Catalogue — 224 activities across 49 zones
+### Activity Catalogue — 225 activities across 49 zones
 - 127 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
@@ -310,7 +310,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Whangarei | 5 | `ni-mangawhai`, `ni-waipu-caves`, `ni-bream-head`, `ni-poor-knights`², `ni-abbey-caves` |
 | Bay of Islands | 7 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri`, `ni-dukes-nose` |
 | Far North | 2 | `ni-cape-reinga`, `ni-te-paki-dunes` |
-| Kauri Coast | 4 | `ni-tane-mahuta`, `ni-trounson-kiwi`, `ni-kai-iwi`, `ni-hokianga` |
+| Kauri Coast | 5 | `ni-tane-mahuta`, `ni-trounson-kiwi`, `ni-kai-iwi`, `ni-hokianga`, `ni-maunganui-bluff` |
 | Thames | 3 | `ni-pinnacles`¹², `ni-karangahake`, `ni-miranda` |
 | Coromandel Town | 3 | `ni-coastal-walkway`, `ni-new-chums`, `ni-driving-creek`² |
 | Hahei | 4 | `ni-cathedral-cove`, `ni-cathedral-kayak`², `ni-hot-water-beach`, `ni-tairua` |
