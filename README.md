@@ -144,8 +144,8 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
 - If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
-### Activity Catalogue — 218 activities across 49 zones
-- 121 North Island, 97 South Island (incl. the ferry item)
+### Activity Catalogue — 222 activities across 49 zones
+- 125 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
 ### Campsite System
@@ -295,7 +295,7 @@ Mackenzie → Peel Forest → Lewis Pass → Hanmer → Kaikoura → Arthurs Pas
 
 ---
 
-## Activity Index (218 activities)
+## Activity Index (222 activities)
 
 Zone strings use ASCII — no macrons (`'Kaikoura'` not `'Kaikōura'`, `'Taupo'` not `'Taupō'`).
 ID prefixes: `ni-` = North Island (plus the ferry), `si-` = South Island NW additions (Oct 2026), unprefixed = March 2026 South Island catalogue.
@@ -303,12 +303,12 @@ Full details (coords, dist, gain, hours, notes, links) live in `ACTIVITIES`, `NI
 
 Markers: ¹ hard · ² book ahead · ³ LOTR
 
-### North Island (121)
+### North Island (125)
 | Zone | # | Activity IDs |
 |---|---|---|
 | Auckland | 12 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-hillary-north-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder` |
 | Whangarei | 5 | `ni-mangawhai`, `ni-waipu-caves`, `ni-bream-head`, `ni-poor-knights`², `ni-abbey-caves` |
-| Bay of Islands | 6 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri` |
+| Bay of Islands | 7 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri`, `ni-dukes-nose` |
 | Far North | 2 | `ni-cape-reinga`, `ni-te-paki-dunes` |
 | Kauri Coast | 4 | `ni-tane-mahuta`, `ni-trounson-kiwi`, `ni-kai-iwi`, `ni-hokianga` |
 | Thames | 3 | `ni-pinnacles`¹², `ni-karangahake`, `ni-miranda` |
@@ -325,7 +325,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Wharepapa | 3 | `ni-froggatt`¹, `ni-waipari`, `ni-maungatautari` |
 | Raglan | 3 | `ni-raglan-surf`², `ni-karioi`, `ni-bridal-veil` |
 | Waitomo | 3 | `ni-black-water`², `ni-ruakuri-night`, `ni-marokopa` |
-| Taranaki | 5 | `ni-pouakai-crossing`¹², `ni-pouakai-tarns`², `ni-taranaki-summit`¹, `ni-dawson-wilkies`, `ni-np-coastal` |
+| Taranaki | 8 | `ni-pouakai-crossing`¹², `ni-pouakai-circuit`¹, `ni-pouakai-circuit-1`², `ni-pouakai-circuit-2`¹, `ni-pouakai-tarns`², `ni-taranaki-summit`¹, `ni-dawson-wilkies`, `ni-np-coastal` |
 | Wairarapa | 6 | `ni-putangirua`³, `ni-cape-palliser`, `ni-holdsworth`¹, `ni-martinborough`, `ni-pukaha`, `ni-remutaka` |
 | Wellington | 10 | `ni-kapiti-1`², `ni-kapiti-2`, `ni-kapiti-day`², `ni-zealandia`², `ni-weta`²³, `ni-mt-vic`³, `ni-wellington-rest`, `ni-red-rocks`, `ni-matiu`, `ni-kaitoke`³ |
 
