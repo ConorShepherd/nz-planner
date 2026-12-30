@@ -2062,6 +2062,7 @@ function osrmKey(waypoints) {
 // that had to move a point this far, or one far longer than the estimate for that leg.
 const OSRM_MAX_SNAP_M = 1000;
 function liveLegHours(leg) {
+  if (!leg.wps) return null;
   const hrs = osrmCache[osrmKey(leg.wps)];
   return (hrs != null && hrs <= leg.est * 2 + 0.5) ? hrs : null;
 }
@@ -2550,99 +2551,115 @@ function getParkedAct(dayIdx) {
     const dayActs = getDayActs(`day-${i}`);
     for (let j = dayActs.length - 1; j >= 0; j--) {
       const a = dayActs[j];
-      if ((!group || a.multiDayGroup === group) && (a.driveFromBase || 0) > 0 && a.coords) return a;
+      if ((!group || a.multiDayGroup === group) && a.coords && !(a.multiDay && a.multiDayPart > 1)) return a;
     }
     if (!group || !dayActs.some(a => a.multiDayGroup === group)) return null;
   }
   return null;
 }
 
-// Local driving for a day, as a list of legs: { wps: [[lat,lng], ...], est: hours }.
-//
-// The zone-to-zone table (getTransitDrive / getEveningDrive) already covers driving from
-// one zone's base to the next, so each leg here stays inside ONE zone. Otherwise the long
-// drive between zones is counted twice.
-//   - First zone of the day: starts where the van spent the night if that was in this
-//     zone, or at the zone base if you drove in today or last evening.
-//   - Last zone of the day: ends at tonight's camp, or at the zone base when tonight's
-//     evening drive leaves from there.
-//   - Sleeping at a walk-in hut leaves the van at the trailhead, so the drive back is
-//     counted on the day you walk out.
-function getDayDriveLegs(dayIdx) {
-  const acts = getDayActs(`day-${dayIdx}`);
-  if (!acts.length) return [];
-  const legs = [];
+// ── A DAY'S DRIVING ──
+// Each day is one chain of real places: where the van spent last night, each place you park
+// today, then where the van spends tonight. Every hop between two of them is a leg:
+//   { wps: [[lat,lng],[lat,lng]], est: hours, eve: true on this evening's drive to tomorrow's zone }
+//   { ferry: true, est: hours } for Cook Strait or the Stewart Island boat
+//   { fixed: true, est: hours } for a road OSRM doesn't have (see OSRM_GAPS)
+// A leg's hours are OSRM's when it has answered, and `est` until then or with no signal.
+//   - Sleeping at a walk-in hut or camp leaves the van where it was last parked.
+//   - Later days of a multi-day track are on foot: no drive to them. If the track comes out
+//     somewhere else, the van is taken to be there (a shuttle, or a second car).
+//   - A custom activity has no map point, so it stands for its zone's base, and only when
+//     nothing else that day is in that zone.
 
-  let prevIdx = dayIdx - 1;
-  while (prevIdx >= 0 && !getDayActs(`day-${prevIdx}`).length) prevIdx--;
-  const prevActs = prevIdx >= 0 ? getDayActs(`day-${prevIdx}`) : [];
-  const prevZone = prevActs.length ? prevActs[prevActs.length - 1].baseZone : null;
-  const parkedPrev = prevIdx >= 0 ? getParkedAct(prevIdx) : null;
-  const parkedTonight = getParkedAct(dayIdx);
-  const evening = !!eveDriveZone(dayIdx);
+// Roads OSRM doesn't have. It can't use the Raetihi to Pipiriki road (27 km, narrow and winding),
+// so it sends anything to or from the river the long way round. Route to the gate instead,
+// then add the missing road as a fixed time.
+const OSRM_GAPS = {
+  'Whanganui River': { gate: { c: [-39.4270, 175.2820], zone: 'Tongariro' }, hrs: 0.6 }, // Raetihi
+};
+const landOf = zone => zone === 'Stewart Island' ? 'R' : islandOf(zone);
+const zonePoint = zone => BASE_COORDS[zone] ? { c: BASE_COORDS[zone], zone } : null;
+// Straight-line distance to hours. NZ back roads average about 32 km/h measured that way
+// (checked against OSRM on this trip's legs, Dec 2026).
+const crowHours = (a, b) => haversine(a, b) / 32;
 
-  // Walked out and moving straight on: drive from the trailhead back to that zone's base
-  if (parkedPrev && prevZone !== acts[0].baseZone && BASE_COORDS[prevZone]) {
-    legs.push({ wps: [parkedPrev.coords, BASE_COORDS[prevZone]], est: parkedPrev.driveFromBase });
-  }
-
-  // Split the day into runs of activities in the same zone
-  const runs = [];
-  for (const a of acts) {
-    const last = runs[runs.length - 1];
-    if (last && last.zone === a.baseZone) last.acts.push(a);
-    else runs.push({ zone: a.baseZone, acts: [a] });
-  }
-
-  runs.forEach((run, r) => {
-    const base = BASE_COORDS[run.zone];
-    if (!base) return;
-    const isFirst = r === 0, isLast = r === runs.length - 1;
-    const driving = run.acts.filter(a => (a.driveFromBase || 0) > 0 && a.coords);
-
-    let start = base, startParked = null;
-    if (isFirst && prevZone === run.zone) {
-      const camp = getDayCamp(prevIdx);
-      if (parkedPrev) { startParked = parkedPrev; start = parkedPrev.coords; }
-      else if (camp && camp.coords && !isWalkIn(camp)) start = camp.coords;
-    }
-
-    let end = base, endParked = null;
-    if (isLast && !evening) {
-      const camp = getDayCamp(dayIdx);
-      if (parkedTonight) endParked = parkedTonight;
-      else if (camp && camp.coords && !isWalkIn(camp)) end = camp.coords;
-    }
-
-    const stops = driving.map(a => a.coords);
-    if (startParked && endParked && !stops.length) return; // van doesn't move
-    if (!startParked && !stops.length) return;             // nothing to drive to
-    if (endParked) end = endParked.coords;
-
-    const wps = [start, ...stops, end].filter((w, i, all) => !i || osrmKey([w]) !== osrmKey([all[i-1]]));
-    if (wps.length < 2) return;
-
-    // Estimate from the catalogue: out to the first stop, between stops, back from the last.
-    // The catalogue figure is from the zone base, so from a camp scale it by distance.
-    const byDistance = (a, b) => haversine(a, b) * 1.4 / 60;
-    const oneWay = (a, point) => {
-      const fromBase = byDistance(base, a.coords);
-      const slowRoad = fromBase > 0 ? Math.min(3, Math.max(1, a.driveFromBase / fromBase)) : 1;
-      return point === base ? Math.max(a.driveFromBase, fromBase) : byDistance(point, a.coords) * slowRoad;
-    };
-    let est = 0;
-    if (driving.length) {
-      const last = driving[driving.length - 1];
-      if (!startParked) est += oneWay(driving[0], start);
-      for (let i = 1; i < stops.length; i++) est += byDistance(stops[i-1], stops[i]);
-      if (!endParked) est += oneWay(last, end);
-    } else {
-      est = oneWay(startParked, end);
-    }
-    legs.push({ wps, est });
-  });
-  return legs;
+// Estimate for one road leg. Between zones, scale the zone table's time by how far these
+// two points are apart compared with the two zone bases.
+function estRoadHours(a, b) {
+  const d = haversine(a.c, b.c);
+  const table = a.zone !== b.zone ? getDrive(a.zone, b.zone) : null;
+  const baseA = BASE_COORDS[a.zone], baseB = BASE_COORDS[b.zone];
+  const d0 = baseA && baseB ? haversine(baseA, baseB) : 0;
+  if (!table || d0 < 1) return crowHours(a.c, b.c);
+  return d / Math.min(70, Math.max(25, d0 / table));
 }
+
+// The legs from one place to another, taking the ferry where they are on different islands
+function legsBetween(a, b, eve) {
+  const out = [];
+  const tag = leg => { if (eve) leg.eve = true; out.push(leg); };
+  const plain = (x, y) => { if (osrmKey([x.c]) !== osrmKey([y.c])) tag({ wps: [x.c, y.c], est: estRoadHours(x, y) }); };
+  const road = (x, y) => {
+    if (!x || !y) return;
+    const gapX = x.zone !== y.zone && OSRM_GAPS[x.zone], gapY = x.zone !== y.zone && OSRM_GAPS[y.zone];
+    if (gapX) tag({ fixed: true, est: gapX.hrs });
+    plain(gapX ? gapX.gate : x, gapY ? gapY.gate : y);
+    if (gapY) tag({ fixed: true, est: gapY.hrs });
+  };
+  const lands = ['N', 'S', 'R'];
+  let cur = a, land = landOf(a.zone);
+  const goal = landOf(b.zone);
+  while (land !== goal) {
+    const next = lands[lands.indexOf(land) + Math.sign(lands.indexOf(goal) - lands.indexOf(land))];
+    const strait = land === 'N' || next === 'N';
+    const [here, there] = strait ? (land === 'N' ? ['Wellington', 'Picton'] : ['Picton', 'Wellington'])
+                                 : (land === 'S' ? ['Bluff', 'Stewart Island'] : ['Stewart Island', 'Bluff']);
+    if (land !== 'R') road(cur, zonePoint(here));
+    out.push({ ferry: true, strait, est: getDrive(here, there) ?? 0, ...(eve ? { eve: true } : {}) });
+    cur = zonePoint(there); land = next;
+  }
+  if (goal !== 'R') road(cur, b); // nothing to drive on Stewart Island
+  return out;
+}
+
+// Every day's legs, worked out in one pass because each day starts where the last one ended.
+// Kept until the plan changes.
+let _legsMemo = { key: null, days: [] };
+function allDayLegs() {
+  const key = JSON.stringify([state.scheduled, state.driveEve, state.selectedCamp, tripConfig.startDate, tripConfig.numDays,
+    tripConfig.arrivalAirport, tripConfig.startAirport, tripConfig.selfContained, state.customActivities.map(a => a.id + a.baseZone)]);
+  if (_legsMemo.key === key) return _legsMemo.days;
+  const days = [];
+  let pos = zonePoint(startZone());
+  for (let i = 0; i < tripConfig.numDays; i++) {
+    const legs = [];
+    const go = (to, eve) => { if (pos && to) legs.push(...legsBetween(pos, to, eve)); if (to) pos = to; };
+    const acts = getDayActs(`day-${i}`);
+    if (DAYS[i] && DAYS[i].isFly) {
+      go(zonePoint(endZone()));
+    } else if (acts.length) {
+      for (const a of acts) {
+        if (a.id === 'ni-ferry') continue; // the crossing shows up as the hop between islands
+        if (a.coords) {
+          const p = { c: a.coords, zone: a.baseZone };
+          if (a.multiDay && a.multiDayPart > 1) pos = p; else go(p);
+        } else if (!acts.some(x => x.coords && x.baseZone === a.baseZone)) {
+          go(zonePoint(a.baseZone));
+        }
+      }
+      const eveZone = eveDriveZone(i), camp = getDayCamp(i);
+      if (camp && camp.coords && !isWalkIn(camp)) go({ c: camp.coords, zone: getNightZone(i) }, !!eveZone);
+      else if (eveZone) go(zonePoint(eveZone), true);
+    }
+    days.push(legs);
+  }
+  _legsMemo = { key, days };
+  return days;
+}
+function getDayDriveLegs(dayIdx) {
+  return allDayLegs()[dayIdx] || [];
+}
+const legHours = l => l.wps ? (liveLegHours(l) ?? l.est) : l.est;
 
 // Look up a day's legs with OSRM one at a time (the public server limits how fast you
 // can ask), then refresh that day's numbers.
@@ -2650,25 +2667,23 @@ let osrmQueue = Promise.resolve();
 const osrmPending = new Set();
 function fetchDayDrive(dayIdx) {
   if (osrmPending.has(dayIdx)) return;
-  if (!getDayDriveLegs(dayIdx).some(l => osrmCache[osrmKey(l.wps)] === undefined)) return;
+  const wanted = () => getDayDriveLegs(dayIdx).filter(l => l.wps);
+  if (!wanted().some(l => osrmCache[osrmKey(l.wps)] === undefined)) return;
   osrmPending.add(dayIdx);
   osrmQueue = osrmQueue.then(async () => {
     osrmPending.delete(dayIdx);
-    for (const leg of getDayDriveLegs(dayIdx)) await osrmRoute(leg.wps);
+    for (const leg of wanted()) await osrmRoute(leg.wps);
     renderDayEffort(dayIdx);
   }).catch(() => {});
 }
 function fetchAllDrives() {
-  for (let i = 0; i < tripConfig.numDays; i++) if (getDayActs(`day-${i}`).length) fetchDayDrive(i);
+  for (let i = 0; i < tripConfig.numDays; i++) fetchDayDrive(i);
 }
 
-// Local drive hours for a day: the live figure for each leg, or its estimate
-function getLiveDayDrive(dayIdx) {
-  return getDayDriveLegs(dayIdx).reduce((s, l) => s + (liveLegHours(l) ?? l.est), 0);
-}
+// True when every road leg of the day has a live figure
 function isDayDriveLive(dayIdx) {
-  const legs = getDayDriveLegs(dayIdx);
-  return legs.length > 0 && legs.every(l => liveLegHours(l) != null);
+  const roads = getDayDriveLegs(dayIdx).filter(l => l.wps);
+  return roads.length > 0 && roads.every(l => liveLegHours(l) != null);
 }
 
 
@@ -3276,69 +3291,29 @@ function getPrevZone(dayIdx) {
   return startZone();
 }
 
-// True drive time to get to this day's zone from previous zone.
-// driveEve skips only the first hop (prev zone → first activity zone, already
-// counted on the previous day's evening chip) but still sums any subsequent
-// cross-zone hops within the day (e.g. Arthurs Pass → Castle Hill → Peel Forest).
+// Driving on a day, apart from this evening's drive on to tomorrow's zone. Includes any ferry.
 function getTransitDrive(dayIdx) {
-  // Fly day: drive from last camp to CHC
-  if(DAYS[dayIdx] && DAYS[dayIdx].isFly) {
-    const lastZone = getPrevZone(dayIdx);
-    const end = endZone();
-    if(!lastZone || lastZone === end) return 0;
-    return getDrive(lastZone, end) ?? 0;
-  }
-  const acts = getDayActs(`day-${dayIdx}`);
-  if(!acts.length) return 0;
-
-  // Build the full zone journey for the day.
-  // If driveEve is on, the first hop (prevZone → acts[0].baseZone) has already
-  // been floated to the previous evening, so start the chain from acts[0].baseZone
-  // instead of prevZone — this preserves any subsequent within-day zone hops.
-  const startZone = state.driveEve[`day-${dayIdx}`]
-    ? acts[0].baseZone
-    : getPrevZone(dayIdx);
-  const zones = [startZone, ...acts.map(a => a.baseZone)];
-  let total = 0;
-  for(let i = 0; i < zones.length - 1; i++) {
-    if(zones[i] && zones[i+1] && zones[i] !== zones[i+1]) {
-      total += getDrive(zones[i], zones[i+1]) ?? 0;
-    }
-  }
-  return total;
+  return getDayDriveLegs(dayIdx).filter(l => !l.eve).reduce((s, l) => s + legHours(l), 0);
 }
 
-// Get transit time floated to prev evening (for rendering on prev day)
+// This evening's drive on to where tomorrow starts ("Drive prev eve" on tomorrow)
 function getEveningDrive(dayIdx) {
-  // Returns transit hours that day-N+1 has floated to this evening
-  const nextIdx = dayIdx + 1;
-  const nextDayId = `day-${nextIdx}`;
-  if(!state.driveEve[nextDayId]) return 0;
-  const nextActs = getDayActs(nextDayId);
-  if(!nextActs.length) return 0;
-  const nextZone = nextActs[0].baseZone;
-  const thisZone = getPrevZone(nextIdx);
-  if(nextZone===thisZone) return 0;
-  return getDrive(thisZone, nextZone) ?? 0;
+  return getDayDriveLegs(dayIdx).filter(l => l.eve).reduce((s, l) => s + legHours(l), 0);
 }
 
 // Label for the destination of an evening drive
 function getEveningDriveLabel(dayIdx) {
-  const nextIdx = dayIdx + 1;
-  const nextActs = getDayActs(`day-${nextIdx}`);
-  if(!nextActs.length) return '';
-  return nextActs[0].baseZone;
+  return eveDriveZone(dayIdx) || '';
 }
 
-// Activity driving (within zone)
-function getLocalDrive(dayIdx) {
-  // Use live OSRM data if available, otherwise max-out-and-back fallback
-  return getLiveDayDrive(dayIdx);
+// Hours on the ferry that day
+function getFerryHrs(dayIdx) {
+  return getDayDriveLegs(dayIdx).filter(l => l.ferry).reduce((s, l) => s + l.est, 0);
 }
 
-// Total drive hours for a day (transit + local + any eve drive to next zone)
+// Total drive hours for a day
 function getTotalDriveHrs(dayIdx) {
-  return getTransitDrive(dayIdx) + getLocalDrive(dayIdx) + getEveningDrive(dayIdx);
+  return getDayDriveLegs(dayIdx).reduce((s, l) => s + legHours(l), 0);
 }
 
 // Activity hours for a day
@@ -3427,10 +3402,10 @@ function getDayWarnings(dayIdx) {
   }
 
   // Transit drive check
-  const ferryHrs = dayCrossesStrait(dayIdx) ? (DRIVE['Wellington']?.['Picton'] || 0) : 0;
-  const roadTransit = Math.max(0, transit - ferryHrs);
-  if(roadTransit>4) warns.push({type:'warn',msg:`${roadTransit.toFixed(1)}h drive from previous zone${ferryHrs?' (plus the ferry)':''} — very long travel day`});
-  else if(roadTransit>2.5) warns.push({type:'info',msg:`${roadTransit.toFixed(1)}h transit drive from previous zone${ferryHrs?' (plus the ferry)':''}`});
+  const ferryHrs = getFerryHrs(dayIdx);
+  const roadHrs = Math.max(0, drive - ferryHrs);
+  if(roadHrs>4) warns.push({type:'warn',msg:`${roadHrs.toFixed(1)}h of driving${ferryHrs?' (plus the ferry)':''} — very long travel day`});
+  else if(roadHrs>2.5) warns.push({type:'info',msg:`${roadHrs.toFixed(1)}h of driving${ferryHrs?' (plus the ferry)':''}`});
 
   // Day overloaded
   if(total>13) warns.push({type:'warn',msg:`Day very overloaded: ~${total.toFixed(1)}h total (drive + activity)`});
@@ -3473,13 +3448,9 @@ function getDayWarnings(dayIdx) {
   return warns;
 }
 
-// True if this day's transit path goes between the islands
+// True if this day's driving takes the Cook Strait ferry
 function dayCrossesStrait(dayIdx) {
-  const acts = getDayActs(`day-${dayIdx}`);
-  if (!acts.length) return false;
-  const startZ = state.driveEve[`day-${dayIdx}`] ? acts[0].baseZone : getPrevZone(dayIdx);
-  const path = [startZ, ...acts.map(a=>a.baseZone)];
-  return path.some((z,k)=> k>0 && z && path[k-1] && islandOf(z)!==islandOf(path[k-1]));
+  return getDayDriveLegs(dayIdx).some(l => l.ferry && l.strait);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -3816,10 +3787,8 @@ function renderDays(){
         html+=`<div class="sched-item arrive-item"><div class="sched-item-info"><div class="sched-item-name">✈ ${tripConfig.arrivalNote}</div><div class="sched-item-meta">${tripConfig.arrivalAirport||''} · day 1 of ${tripConfig.numDays}</div></div></div>`;
       }
       if(isFly){
-        const lastZone = getPrevZone(i);
-        const endZ = endZone();
-        const driveToCHC = (lastZone && lastZone !== endZ) ? (getDrive(lastZone, endZ) ?? 0) : 0;
-        const driveStr = driveToCHC > 0 ? ` · 🚗 ${driveToCHC.toFixed(1)}h drive to ${endZ}` : '';
+        const driveToCHC = getTransitDrive(i);
+        const driveStr = driveToCHC > 0.05 ? ` · 🚗 ${driveToCHC.toFixed(1)}h drive to ${endZone()}` : '';
         html+=`<div class="sched-item fly-item"><div class="sched-item-info"><div class="sched-item-name">${flyLabel()}</div><div class="sched-item-meta">${tripConfig.camperNote}${driveStr}</div></div></div>`;
       }
       for(const a of acts){
@@ -3854,17 +3823,8 @@ function renderDays(){
     }
 
     // Effort chips
-    const eveDrive = getEveningDrive(i);
-    const eveLbl = getEveningDriveLabel(i);
-    if(hasActs || eveDrive > 0 || isFly){
-      html+=`<div class="day-effort-row">
-        ${transit>0?`<div class="effort-chip drive">${dayCrossesStrait(i)?'⛴':'🚗'} ${transit.toFixed(1)}h transit${dayCrossesStrait(i)?' incl. ferry':''}</div>`:''}
-        ${getLocalDrive(i)>0?`<div class="effort-chip drive">🚗 ${getLocalDrive(i).toFixed(1)}h local${isDayDriveLive(i)?' <span style="font-size:8px;opacity:0.6">live</span>':''}</div>`:''}
-        ${actH>0?`<div class="effort-chip hike">⛰ ${actH.toFixed(1)}h activity</div>`:''}
-        ${gain>0?`<div class="effort-chip hike">↑${gain}m gain</div>`:''}
-        ${eveDrive>0?`<div class="effort-chip drive eve-drive">🚗 ${eveDrive.toFixed(1)}h drive to ${eveLbl} (eve)</div>`:''}
-        ${total>0?`<div class="effort-chip total">${total.toFixed(1)}h total</div>`:''}
-      </div>`;
+    if(hasActs || getTotalDriveHrs(i) > 0 || isFly){
+      html+=`<div class="day-effort-row">${effortChips(i)}</div>`;
     }
 
     // Warnings
@@ -4014,6 +3974,20 @@ function renderDays(){
 }
 
 
+// The row of chips under a day: driving, activity, climb, this evening's drive, total
+function effortChips(i) {
+  const drive = getTransitDrive(i), eveDrive = getEveningDrive(i), ferry = getFerryHrs(i) > 0;
+  const actH = getActHrs(i), gain = getDayGain(i), total = getTotalHrs(i);
+  const live = isDayDriveLive(i) ? ' <span style="font-size:8px;opacity:0.6">live</span>' : '';
+  return `
+    ${drive>0.05?`<div class="effort-chip drive">${ferry?'⛴':'🚗'} ${drive.toFixed(1)}h drive${ferry?' incl. ferry':''}${live}</div>`:''}
+    ${actH>0?`<div class="effort-chip hike">⛰ ${actH.toFixed(1)}h activity</div>`:''}
+    ${gain>0?`<div class="effort-chip hike">↑${gain}m gain</div>`:''}
+    ${eveDrive>0.05?`<div class="effort-chip drive eve-drive">🚗 ${eveDrive.toFixed(1)}h drive to ${getEveningDriveLabel(i)} (eve)</div>`:''}
+    ${total>0.05?`<div class="effort-chip total">${total.toFixed(1)}h total</div>`:''}
+  `;
+}
+
 // Targeted re-render of effort chips + load bar for a single day (after OSRM resolves)
 function renderDayEffort(dayIdx) {
   const dayId = `day-${dayIdx}`;
@@ -4021,13 +3995,6 @@ function renderDayEffort(dayIdx) {
   if (!card) return;
   const i = dayIdx;
   const total = getTotalHrs(i);
-  const drive = getTotalDriveHrs(i);
-  const transit = getTransitDrive(i);
-  const actH = getActHrs(i);
-  const gain = getDayGain(i);
-  const eveDrive = getEveningDrive(i);
-  const eveLbl = getEveningDriveLabel(i);
-  const localDrive = getLocalDrive(i);
 
   // Update load bar
   const loadPct = Math.min(100,(total/14)*100);
@@ -4038,15 +4005,7 @@ function renderDayEffort(dayIdx) {
 
   // Update effort chips
   const effortRow = card.querySelector('.day-effort-row');
-  if (!effortRow) return;
-  effortRow.innerHTML = `
-    ${transit>0?`<div class="effort-chip drive">${dayCrossesStrait(i)?'⛴':'🚗'} ${transit.toFixed(1)}h transit${dayCrossesStrait(i)?' incl. ferry':''}</div>`:''}
-    ${localDrive>0?`<div class="effort-chip drive">🚗 ${localDrive.toFixed(1)}h local${isDayDriveLive(i)?' <span style="font-size:8px;opacity:0.6">live</span>':''}</div>`:''}
-    ${actH>0?`<div class="effort-chip hike">⛰ ${actH.toFixed(1)}h activity</div>`:''}
-    ${gain>0?`<div class="effort-chip hike">↑${gain}m gain</div>`:''}
-    ${eveDrive>0?`<div class="effort-chip drive eve-drive">🚗 ${eveDrive.toFixed(1)}h drive to ${eveLbl} (eve)</div>`:''}
-    ${total>0?`<div class="effort-chip total">${total.toFixed(1)}h total</div>`:''}
-  `;
+  if (effortRow) effortRow.innerHTML = effortChips(i);
 }
 
 function flyLabel(){
