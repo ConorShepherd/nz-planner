@@ -152,6 +152,11 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
 - If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
+### Whole-day Google Maps link
+- Each day has one link through all its stops in order, from the same chain as the drive hours (`allDayLegs`, `getDayRoute`). Today starts from the phone's location, and tapping a stop marks it done and leaves it out (saved on that phone only); other days start from last night's van spot
+- Google documents three stops plus a destination on mobile, so longer days split into parts (`MAPS_STOPS`). A ferry splits the day too, with one link per Cook Strait company because their terminals differ
+- Custom activities have no map point, so they are named under the link as not on the route
+
 ### Activity Catalogue — 230 activities across 49 zones
 - 133 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
