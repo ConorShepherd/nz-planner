@@ -99,6 +99,7 @@ The v2 planner uses **separate keys** so it never overwrites the March South Isl
 | `nz-planner-v2-code` | Saved sync passcode (was `nz-planner-code`) |
 | `nz-planner-v2-configured` | Setup wizard completed flag (was `nz-planner-configured`) |
 | `nz-planner-v2-plan` | Copy of the plan on this phone, plus the shared version it was based on |
+| `nz-planner-v2-draft` | Unfinished draft from Move days: the day order, never the shared plan |
 | `nz-planner-v2-drives` | Live drive times already looked up |
 
 All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage errors.
@@ -137,6 +138,13 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 
 ### Today
 - During the trip the app opens on today's card (NZ time) with the other days closed; `📅 Today` in the header jumps back to it
+
+### Moving Days (draft mode)
+- `↕ Move days` in the header lists the days from today on; drag ⠿ or tap ▲ ▼. A day takes its activities, evening drive and campsite with it, and the days between shift along
+- Nothing is saved or synced until **Lock in**; **Discard** (tap twice) goes back. The draft survives the app closing. While it is open `state` holds the preview (map, warnings) and `draft.live` the real plan
+- Days with a ticked booking or a hotel are locked to their date; tap the date to lock or unlock. Multi-day tracks, and a hut night plus the walk out, move as one
+- The chosen campsite follows the day that set its zone. If an evening drive now goes elsewhere, the app picks a default there and the draft shows the change
+- A partner's edit during a draft is taken in and the same moves are applied on top. A draft with a moved day now in the past is dropped
 
 ### Google Maps Links
 - Each open activity and the chosen campsite has `🧭 Directions`; campsites in `ROUGH_POINTS` (no real campsite of that name found) and custom activities get `📍 Find on Google Maps`, a search by name
