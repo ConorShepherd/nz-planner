@@ -152,8 +152,8 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
 - If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
-### Activity Catalogue — 225 activities across 49 zones
-- 127 North Island, 97 South Island (incl. the ferry item)
+### Activity Catalogue — 227 activities across 49 zones
+- 130 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
 ### Campsite System
@@ -303,7 +303,7 @@ Mackenzie → Peel Forest → Lewis Pass → Hanmer → Kaikoura → Arthurs Pas
 
 ---
 
-## Activity Index (224 activities)
+## Activity Index (227 activities)
 
 Zone strings use ASCII — no macrons (`'Kaikoura'` not `'Kaikōura'`, `'Taupo'` not `'Taupō'`).
 ID prefixes: `ni-` = North Island (plus the ferry), `si-` = South Island NW additions (Oct 2026), unprefixed = March 2026 South Island catalogue.
@@ -311,7 +311,7 @@ Full details (coords, dist, gain, hours, notes, links) live in `ACTIVITIES`, `NI
 
 Markers: ¹ hard · ² book ahead · ³ LOTR
 
-### North Island (127)
+### North Island (130)
 | Zone | # | Activity IDs |
 |---|---|---|
 | Auckland | 12 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-hillary-north-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder` |
@@ -329,7 +329,7 @@ Markers: ¹ hard · ² book ahead · ³ LOTR
 | Waikaremoana | 6 | `ni-waikaremoana-1`², `ni-waikaremoana-2`, `ni-waikaremoana-3`, `ni-panekire-day`, `ni-waikareiti`, `ni-te-urewera-drive` |
 | Napier | 7 | `ni-gannet-safari`², `ni-kidnappers-walk`, `ni-kaweka-1`, `ni-kaweka-2`, `ni-te-mata`, `ni-hb-trails`, `ni-napier-rest` |
 | Taupo | 5 | `ni-huka-trail`, `ni-mine-bay`², `ni-kawakawa-bay`¹, `ni-great-lake-trail`, `ni-taupo-rest` |
-| Tongariro | 14 | `ni-tac`¹²³, `ni-tama-lakes`, `ni-taranaki-falls`, `ni-silica-rapids`, `ni-ruapehu-crater`¹, `ni-waitonga-mangawhero`³, `ni-old-coach-road`, `ni-whanganui-1`², `ni-whanganui-2`, `ni-whanganui-3`, `ni-whanganui-overnighter-1`², `ni-whanganui-overnighter-2`, `ni-bridge-to-nowhere`², `ni-tnc`¹² |
+| Tongariro | 16 | `ni-tac`¹²³, `ni-tama-lakes`, `ni-taranaki-falls`, `ni-silica-rapids`, `ni-ruapehu-crater`¹, `ni-waitonga-mangawhero`³, `ni-old-coach-road`, `ni-whanganui-1`², `ni-whanganui-2`, `ni-whanganui-3`, `ni-whanganui-overnighter-1`², `ni-whanganui-overnighter-2`, `ni-bridge-to-nowhere`², `ni-tnc`¹², `ni-tnc-1`², `ni-tnc-2`¹ |
 | Wharepapa | 3 | `ni-froggatt`¹, `ni-waipari`, `ni-maungatautari` |
 | Raglan | 3 | `ni-raglan-surf`², `ni-karioi`, `ni-bridal-veil` |
 | Waitomo | 3 | `ni-black-water`², `ni-ruakuri-night`, `ni-marokopa` |
