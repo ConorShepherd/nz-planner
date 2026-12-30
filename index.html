@@ -602,6 +602,14 @@ body {
   margin-top: 2px;
 }
 .maps-link { font-size: 11px; padding: 5px 11px; margin-top: 4px; }
+.day-route { margin: 10px 0; }
+.route-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.route-link { font-size: 13px; padding: 10px 14px; border-radius: 20px; text-decoration: none; color: #70c8e0; background: rgba(72,168,192,0.12); border: 1px solid rgba(72,168,192,0.4); }
+.route-stops { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.route-stop { font: 11px var(--mono); color: var(--text2); padding: 5px 0; margin-right: 6px; text-align: left; background: none; border: 0; }
+button.route-stop { padding: 5px 10px; margin-right: 0; border: 1px solid var(--border); border-radius: 14px; cursor: pointer; }
+.route-stop.done { opacity: 0.5; text-decoration: line-through; }
+.route-note { font-size: 11px; color: var(--text3); margin-top: 5px; }
 .day-card { scroll-margin-top: 8px; }
 .day-card.today { border-color: var(--accent); }
 .today-lbl { color: var(--accent); font-weight: 500; }
@@ -2624,36 +2632,48 @@ function legsBetween(a, b, eve) {
 
 // Every day's legs, worked out in one pass because each day starts where the last one ended.
 // Kept until the plan changes.
-let _legsMemo = { key: null, days: [] };
+let _legsMemo = { key: null, days: [], routes: [] };
 function allDayLegs() {
   const key = JSON.stringify([state.scheduled, state.driveEve, state.selectedCamp, tripConfig.startDate, tripConfig.numDays,
     tripConfig.arrivalAirport, tripConfig.startAirport, tripConfig.selfContained, state.customActivities.map(a => a.id + a.baseZone)]);
   if (_legsMemo.key === key) return _legsMemo.days;
-  const days = [];
+  const days = [], routes = [];
   let pos = zonePoint(startZone());
   for (let i = 0; i < tripConfig.numDays; i++) {
     const legs = [];
-    const go = (to, eve) => { if (pos && to) legs.push(...legsBetween(pos, to, eve)); if (to) pos = to; };
+    // The same places for the day's Google Maps link: where the van starts, then each named stop
+    const route = { from: pos, stops: [], unmapped: [] };
+    const go = (to, eve) => {
+      if (pos && to) legs.push(...legsBetween(pos, to, eve));
+      if (to) pos = to;
+      if (to && to.name) route.stops.push(to);
+    };
     const acts = getDayActs(`day-${i}`);
     if (DAYS[i] && DAYS[i].isFly) {
-      go(zonePoint(endZone()));
+      const end = zonePoint(endZone());
+      if (end) go({ ...end, name: endZone() === 'CHC' ? 'Christchurch' : endZone() });
     } else if (acts.length) {
       for (const a of acts) {
         if (a.id === 'ni-ferry') continue; // the crossing shows up as the hop between islands
+        if (!a.coords) route.unmapped.push(a.name);
         if (a.coords) {
-          const p = { c: a.coords, zone: a.baseZone };
-          if (a.multiDay && a.multiDayPart > 1) pos = p; else go(p);
+          const p = { c: a.coords, zone: a.baseZone, name: a.name };
+          if (a.multiDay && a.multiDayPart > 1) {
+            pos = p;
+            if (route.stops.length) route.stops.push(p); else route.from = p;
+          } else go(p);
         } else if (!acts.some(x => x.coords && x.baseZone === a.baseZone)) {
           go(zonePoint(a.baseZone));
         }
       }
       const eveZone = eveDriveZone(i), camp = getDayCamp(i);
-      if (camp && camp.coords && !isWalkIn(camp)) go({ c: camp.coords, zone: getNightZone(i) }, !!eveZone);
-      else if (eveZone) go(zonePoint(eveZone), true);
+      if (camp && camp.coords && !isWalkIn(camp)) go({ c: camp.coords, zone: getNightZone(i), name: camp.name }, !!eveZone);
+      else if (eveZone && zonePoint(eveZone)) go({ ...zonePoint(eveZone), name: eveZone }, true);
     }
     days.push(legs);
+    routes.push(route);
   }
-  _legsMemo = { key, days };
+  _legsMemo = { key, days, routes };
   return days;
 }
 function getDayDriveLegs(dayIdx) {
@@ -3263,6 +3283,115 @@ function mapsButton(name, coords, id) {
   return `<a class="act-detail-link maps-link" href="${m.url}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${m.label}</a>`;
 }
 
+// ── A WHOLE DAY IN GOOGLE MAPS ──
+// One link through every stop of the day, in order, from the same chain as the drive hours.
+// Google promises only three stops before the destination on a phone and may ignore the rest,
+// so a longer day is split into parts. A ferry also splits the day.
+const MAPS_STOPS = 4; // three on the way, plus the destination
+// The two Cook Strait companies use different terminals. Points are from OpenStreetMap and Overture,
+// Dec 2026; the Interislander's Wellington one is the vehicle check-in, not the passenger building.
+const FERRY_TERMINALS = {
+  NS: { from: [{ name: 'Interislander', c: [-41.2621, 174.7901] }, { name: 'Bluebridge', c: [-41.2803, 174.7813] }], to: 'Picton' },
+  SN: { from: [{ name: 'Interislander', c: [-41.2859, 174.0045] }, { name: 'Bluebridge', c: [-41.2894, 174.0000] }], to: 'Wellington' },
+  SR: { from: [{ name: 'Stewart Island', query: 'Stewart Island Ferry Terminal, Bluff' }], to: null },
+  RS: { from: [], to: 'Bluff' },
+};
+function mapsRouteUrl(from, stops) {
+  const at = s => s.query || s.c.join(',');
+  const q = new URLSearchParams({ api: '1', travelmode: 'driving' });
+  if (from) q.set('origin', at(from)); // left out, Google starts from where the phone is
+  q.set('destination', at(stops[stops.length - 1]));
+  if (stops.length > 1) q.set('waypoints', stops.slice(0, -1).map(at).join('|'));
+  return 'https://www.google.com/maps/dir/?' + q;
+}
+
+// Stops already visited today, ticked off by hand. Kept on this phone only.
+const LS_DONE_KEY = 'nz-planner-v2-stops-done';
+const stopKey = s => s.c.join(',');
+const doneDay = i => DAYS[i].date.toDateString();
+function getDoneStops(dayIdx) {
+  try {
+    const d = JSON.parse(localStorage.getItem(LS_DONE_KEY) || '{}');
+    return new Set(d.day === doneDay(dayIdx) ? d.stops : []);
+  } catch(e) { return new Set(); }
+}
+function toggleDoneStop(dayIdx, key) {
+  const done = getDoneStops(dayIdx);
+  if (!done.delete(key)) done.add(key);
+  try { localStorage.setItem(LS_DONE_KEY, JSON.stringify({ day: doneDay(dayIdx), stops: [...done] })); } catch(e) {}
+}
+
+// { stops, unmapped, links: [{ label, url }] }, or null when the van doesn't move that day
+function getDayRoute(dayIdx) {
+  allDayLegs();
+  const route = _legsMemo.routes[dayIdx];
+  if (!route) return null;
+  const isToday = dayIdx === getTodayIdx();
+  const near = (a, b) => a && b && haversine(a.c, b.c) < 0.1;
+  const stops = route.stops.filter((s, i) => landOf(s.zone) !== 'R' && !near(s, i ? route.stops[i - 1] : route.from));
+  const done = isToday ? getDoneStops(dayIdx) : new Set();
+  const left = route.stops.filter(s => landOf(s.zone) === 'R' || (stops.includes(s) && (s === stops[stops.length - 1] || !done.has(stopKey(s)))));
+
+  // Cut the day at each ferry
+  const lands = ['N', 'S', 'R'];
+  let land = route.from ? landOf(route.from.zone) : left.length ? landOf(left[0].zone) : 'N';
+  // Once a stop past the ferry is ticked off, the ferry is behind you
+  if (isToday) for (const s of stops.slice(0, -1)) if (done.has(stopKey(s))) land = landOf(s.zone);
+  let part = { from: route.from, stops: [] };
+  const parts = [part];
+  for (const s of left) {
+    while (land !== landOf(s.zone)) {
+      const next = lands[lands.indexOf(land) + Math.sign(lands.indexOf(landOf(s.zone)) - lands.indexOf(land))];
+      const t = FERRY_TERMINALS[land + next];
+      part.ferry = t.from;
+      parts.push(part = { from: t.to ? { ...zonePoint(t.to), name: t.to } : null, stops: [], afterFerry: t.to });
+      land = next;
+    }
+    if (land !== 'R') part.stops.push(s);
+  }
+
+  const links = [];
+  for (const p of parts) {
+    const all = p.ferry && p.ferry.length ? [...p.stops, null] : p.stops; // null: the ferry terminal
+    for (let k = 0; k < all.length; k += MAPS_STOPS) {
+      const chunk = all.slice(k, k + MAPS_STOPS);
+      const start = k ? all[k - 1] : p.from;
+      const from = isToday ? null : start;
+      const after = k ? start.name : p.afterFerry;
+      const ends = chunk[chunk.length - 1] ? [null] : p.ferry;
+      for (const end of ends) {
+        links.push({ after, ferry: end, url: mapsRouteUrl(from, end ? [...chunk.slice(0, -1), end] : chunk) });
+      }
+    }
+  }
+  if (!links.length) return null;
+  for (const l of links) {
+    l.label = l.ferry ? `To the ${l.ferry.name} ferry`
+      : l.after ? `Then from ${l.after}`
+      : links.length > 1 ? 'First part of the day' : isToday && done.size ? 'Rest of the day' : 'Whole day';
+  }
+  return { stops, done, isToday, links, from: route.from, unmapped: route.unmapped };
+}
+
+function dayRouteHtml(dayIdx) {
+  const r = getDayRoute(dayIdx);
+  if (!r) return '';
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const last = r.stops.length - 1;
+  const list = r.stops.map((s, k) => {
+    if (!r.isToday || k === last) return `<span class="route-stop">${k + 1}. ${esc(s.name)}</span>`;
+    const off = r.done.has(stopKey(s));
+    return `<button class="route-stop${off ? ' done' : ''}" data-route-day="${dayIdx}" data-route-stop="${stopKey(s)}" aria-pressed="${off}">${off ? '✓' : k + 1 + '.'} ${esc(s.name)}</button>`;
+  }).join('');
+  const start = r.isToday ? 'Starts from where you are.' : r.from && r.from.name ? `Starts from ${esc(r.from.name)}.` : '';
+  const hint = r.isToday && last > 0 ? ' Tap a stop you’ve done to leave it out.' : '';
+  return `<div class="day-route">
+    <div class="route-links">${r.links.map(l => `<a class="route-link" href="${esc(l.url)}" target="_blank" rel="noopener">🧭 ${esc(l.label)} in Google Maps ↗</a>`).join('')}</div>
+    <div class="route-stops">${list}</div>
+    <div class="route-note">${start}${hint}${r.unmapped.length ? ` Not on the route, no map point: ${esc(r.unmapped.join(', '))}.` : ''}</div>
+  </div>`;
+}
+
 // ── TODAY ──
 // The trip runs on New Zealand time, whatever the phone is set to
 function getTodayIdx() {
@@ -3830,6 +3959,8 @@ function renderDays(){
       html+=`<div class="day-effort-row">${effortChips(i)}</div>`;
     }
 
+    html+=dayRouteHtml(i);
+
     // Warnings
     if(warns.length){
       html+=`<div class="day-warnings">`;
@@ -3888,6 +4019,14 @@ function renderDays(){
         const dIdx = parseInt(dayId.replace('day-',''));
         if(!isNaN(dIdx)) fetchDayDrive(dIdx);
       }
+      renderDays();
+    });
+  });
+
+  container.querySelectorAll('[data-route-stop]').forEach(btn=>{
+    btn.addEventListener('click',e=>{
+      e.stopPropagation();
+      toggleDoneStop(parseInt(btn.dataset.routeDay), btn.dataset.routeStop);
       renderDays();
     });
   });
