@@ -2239,6 +2239,7 @@ Object.assign(BASE_COORDS, {
   'Napier':          [-39.4928, 176.9120],
   'Taupo':           [-38.6857, 176.0702],
   'Tongariro':       [-39.2003, 175.5420],
+  'Whanganui River': [-39.4774, 175.0436], // Pipiriki, where the river trips start and end
   'Wharepapa':       [-38.1520, 175.5400],
   'Raglan':          [-37.8000, 174.8710],
   'Waitomo':         [-38.2606, 175.1031],
@@ -2330,6 +2331,14 @@ Object.assign(CAMPSITES, {
     { name:'Tīeke Kāinga (Whanganui Journey — pre-book)', coords:[-39.3375,174.9932], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', type:'hut', selfContainedOnly:false },
     { name:'Pipiriki Camping Ground (Whanganui River Adventures)', coords:[-39.4778,175.0443], link:'https://www.whanganuiriveradventures.co.nz/whanganui-river-adventure-tours/', type:'holiday-park', selfContainedOnly:false },
     { name:'Mangatepopo Hut (Tongariro Northern Circuit — pre-book)', coords:[-39.1447,175.5966], link:'https://www.doc.govt.nz/tongarironortherncircuit', type:'hut', selfContainedOnly:false },
+    { name:'Tīeke campsite (Whanganui River, own tent — pre-book)', coords:[-39.3377,174.9925], link:'https://bookings.doc.govt.nz/Web/Default.aspx#!greatwalk-result?place_id=881', type:'hut', selfContainedOnly:false },
+    { name:'Ngāporo campsite (Whanganui River, own tent — pre-book)', coords:[-39.4252,175.0355], link:'https://bookings.doc.govt.nz/Web/Default.aspx#!greatwalk-result?place_id=881', type:'hut', selfContainedOnly:false },
+  ],
+  // The river trips that start and end at Pipiriki. The same places are still in the Tongariro list above,
+  // because saved plans store a campsite by its position there.
+  'Whanganui River': [
+    { name:'Pipiriki Camping Ground (Whanganui River Adventures)', coords:[-39.4778,175.0443], link:'https://www.whanganuiriveradventures.co.nz/whanganui-river-adventure-tours/', type:'holiday-park', selfContainedOnly:false },
+    { name:'Tīeke Kāinga (Whanganui Journey — pre-book)', coords:[-39.3375,174.9932], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', type:'hut', selfContainedOnly:false },
     { name:'Tīeke campsite (Whanganui River, own tent — pre-book)', coords:[-39.3377,174.9925], link:'https://bookings.doc.govt.nz/Web/Default.aspx#!greatwalk-result?place_id=881', type:'hut', selfContainedOnly:false },
     { name:'Ngāporo campsite (Whanganui River, own tent — pre-book)', coords:[-39.4252,175.0355], link:'https://bookings.doc.govt.nz/Web/Default.aspx#!greatwalk-result?place_id=881', type:'hut', selfContainedOnly:false },
   ],
@@ -2431,25 +2440,45 @@ function getZoneCampsites(zone) {
   return all.filter(c => !c.selfContainedOnly);
 }
 
+// The zone you drive to on the evening of dayIdx, ready for the next day, or null.
+// "Drive prev eve" only means something when the next day starts in a different zone:
+// a tick left over from an earlier plan must not move the night or the van.
+function eveDriveZone(dayIdx) {
+  const nextDayId = `day-${dayIdx + 1}`;
+  if (!state.driveEve[nextDayId]) return null;
+  const nextActs = getDayActs(nextDayId);
+  if (!nextActs.length) return null;
+  const zone = nextActs[0].baseZone;
+  return zone !== getPrevZone(dayIdx + 1) ? zone : null;
+}
+
+// The zone you sleep in after dayIdx: tomorrow's if you drive there this evening
+function getNightZone(dayIdx) {
+  const acts = getDayActs(`day-${dayIdx}`);
+  if (!acts.length) return null;
+  return eveDriveZone(dayIdx) || acts[acts.length-1].baseZone;
+}
+
 // Auto-select best default camp for a day: closest to last activity, filtered
 function getDefaultCampIdx(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return 0;
-  const zone = acts[acts.length-1].baseZone;
-  const sites = getZoneCampsites(zone);
+  const sites = getZoneCampsites(getNightZone(dayIdx));
   if (!sites.length) return 0;
+  // After an evening drive you sleep near where tomorrow starts, not near today's walk
+  const droveOn = !!eveDriveZone(dayIdx);
+  const last = droveOn ? getDayActs(`day-${dayIdx + 1}`)[0] : acts[acts.length-1];
   // Multi-day tracks name their overnight hut/camp explicitly
-  const hint = acts[acts.length-1].campHint;
+  const hint = droveOn ? null : last.campHint;
   if (hint) {
     const hi = sites.findIndex(s => s.name.toLowerCase().includes(hint.toLowerCase()));
     if (hi >= 0) return hi;
   }
-  // Find closest site to last activity coords, leaving out ones we couldn't match to a real place. A hut only makes sense part-way through
+  // Find closest site to that activity, leaving out ones we couldn't match to a real place. A hut only makes sense part-way through
   // a multi-day track, so after a day walk or the walk out, pick somewhere you can drive to.
-  const last = acts[acts.length-1];
   const lastCoords = last.coords;
   if (!lastCoords) return 0;
-  const staysOnTrack = last.multiDay && last.multiDayPart < last.multiDayTotal;
+  const staysOnTrack = !droveOn && last.multiDay && last.multiDayPart < last.multiDayTotal;
   const allWalkIn = sites.every(isWalkIn);
   // Hotels and B&Bs are only ever a choice, never the automatic pick
   const paidRoom = c => c.type === 'lodging' && !sites.every(x => x.type === 'lodging');
@@ -2481,13 +2510,7 @@ function getDayCamp(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return null;
   // If we drove to next day's zone this evening, sleep there instead
-  const nextDayId = `day-${dayIdx + 1}`;
-  let zone = acts[acts.length-1].baseZone;
-  if (state.driveEve[nextDayId]) {
-    const nextActs = getDayActs(nextDayId);
-    if (nextActs.length) zone = nextActs[0].baseZone;
-  }
-  const sites = getZoneCampsites(zone);
+  const sites = getZoneCampsites(getNightZone(dayIdx));
   if (!sites.length) return null;
   const idx = getEffectiveCampIdx(dayIdx);
   return sites[idx] || sites[0];
@@ -2498,13 +2521,7 @@ function getDayCampOptions(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return [];
   // If we drove to next day's zone this evening, show that zone's camps
-  const nextDayId = `day-${dayIdx + 1}`;
-  let zone = acts[acts.length-1].baseZone;
-  if (state.driveEve[nextDayId]) {
-    const nextActs = getDayActs(nextDayId);
-    if (nextActs.length) zone = nextActs[0].baseZone;
-  }
-  return getZoneCampsites(zone);
+  return getZoneCampsites(getNightZone(dayIdx));
 }
 
 // Huts and walk-in camps have no road: the van stays at the trailhead.
@@ -2516,7 +2533,7 @@ function isWalkIn(camp) {
 // Returns the trailhead activity, or null when you sleep beside the van.
 function getParkedAct(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
-  if (!acts.length || state.driveEve[`day-${dayIdx + 1}`]) return null;
+  if (!acts.length || eveDriveZone(dayIdx)) return null;
   if (!isWalkIn(getDayCamp(dayIdx))) return null;
   const group = acts[acts.length - 1].multiDayGroup;
   for (let i = dayIdx; i >= 0; i--) {
@@ -2552,7 +2569,7 @@ function getDayDriveLegs(dayIdx) {
   const prevZone = prevActs.length ? prevActs[prevActs.length - 1].baseZone : null;
   const parkedPrev = prevIdx >= 0 ? getParkedAct(prevIdx) : null;
   const parkedTonight = getParkedAct(dayIdx);
-  const evening = !!state.driveEve[`day-${dayIdx + 1}`];
+  const evening = !!eveDriveZone(dayIdx);
 
   // Walked out and moving straight on: drive from the trailhead back to that zone's base
   if (parkedPrev && prevZone !== acts[0].baseZone && BASE_COORDS[prevZone]) {
@@ -2574,7 +2591,7 @@ function getDayDriveLegs(dayIdx) {
     const driving = run.acts.filter(a => (a.driveFromBase || 0) > 0 && a.coords);
 
     let start = base, startParked = null;
-    if (isFirst && prevZone === run.zone && !state.driveEve[`day-${dayIdx}`]) {
+    if (isFirst && prevZone === run.zone) {
       const camp = getDayCamp(prevIdx);
       if (parkedPrev) { startParked = parkedPrev; start = parkedPrev.coords; }
       else if (camp && camp.coords && !isWalkIn(camp)) start = camp.coords;
@@ -2694,7 +2711,10 @@ const DRIVE = {
     ['East Cape','Gisborne',2.75], ['Gisborne','Waikaremoana',2.5], ['Gisborne','Napier',3.0], ['Waikaremoana','Napier',2.75],
     ['Napier','Taupo',1.75], ['Napier','Wairarapa',3.5], ['Napier','Wellington',4.25],
     ['Taupo','Tongariro',1.25], ['Taupo','Wharepapa',1.5], ['Taupo','Waitomo',2.25], ['Taupo','Taranaki',3.75], ['Taupo','Wellington',4.75],
-    ['Tongariro','Waitomo',2.0], ['Tongariro','Taranaki',3.75], ['Tongariro','Wellington',4.25], ['Tongariro','Wairarapa',4.0],
+    ['Tongariro','Waitomo',2.0], ['Tongariro','Taranaki',3.75],
+    // Pipiriki, by Raetihi. OSRM doesn't know the Raetihi to Pipiriki road (27 km, about 35 min), so these are its time to Raetihi plus that.
+    ['Whanganui River','Tongariro',1.25], ['Whanganui River','Taranaki',4.0], ['Whanganui River','Wellington',4.25],
+    ['Tongariro','Wellington',4.25], ['Tongariro','Wairarapa',4.0],
     ['Wharepapa','Waitomo',1.0], ['Wharepapa','Raglan',1.25], ['Raglan','Waitomo',1.25],
     ['Waitomo','Taranaki',2.5], ['Taranaki','Wellington',4.5], ['Taranaki','Wairarapa',4.75], ['Wairarapa','Wellington',1.25],
     // Cook Strait ferry (sailing + check-in)
@@ -2996,9 +3016,9 @@ const NI_ACTIVITIES = [
   { id:'ni-whanganui-1', coords:[-39.1097,175.0717], name:'Whanganui Journey Day 1: Whakahoro → John Coull Hut', zone:'Tongariro', baseZone:'Tongariro', types:['paddle'], dist:37, gain:0, actHrs:7.5, driveFromBase:0, notes:'The Great Walk that’s a paddle: 3 days / 88 km down the Whanganui River through deep bush gorges, Grade II rapids at most. Canoe hire, gear barrels and drop-off/pick-up from operators in National Park, Ohakune, Taumarunui or Raetihi (shuttle time included in hours). Huts/campsites must be booked in the Great Walk season (1 Oct – 30 Apr). Day 1 is the longest stretch.', hard:false, rec:false, book:true, bookNote:'Great Walk huts/campsites (DOC) + canoe hire & transport', campHint:'John Coull', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', isNew:false, multiDay:true, multiDayPart:1, multiDayTotal:3, multiDayGroup:'whanganui' },
   { id:'ni-whanganui-2', coords:[-39.1097,175.0717], name:'Whanganui Journey Day 2: John Coull → Tīeke Kāinga (+ Bridge to Nowhere)', zone:'Tongariro', baseZone:'Tongariro', types:['paddle','hike'], dist:30, gain:100, actHrs:6.5, driveFromBase:0, notes:'Gorges and waterfalls, then stop at Mangapurua Landing for the 3 km (≈90 min return) walk to the Bridge to Nowhere. Night at Tīeke Kāinga, a marae as well as a hut — follow the hosts’ tikanga.', hard:false, rec:false, campHint:'Tīeke', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', isNew:false, multiDay:true, multiDayPart:2, multiDayTotal:3, multiDayGroup:'whanganui' },
   { id:'ni-whanganui-3', coords:[-39.4774,175.0436], name:'Whanganui Journey Day 3: Tīeke → Pipiriki', zone:'Tongariro', baseZone:'Tongariro', types:['paddle'], dist:21, gain:0, actHrs:5, driveFromBase:0, notes:'Shorter final day with the biggest (still modest) rapids, finishing at Pipiriki; the operator shuttles you back to base (included in hours).', hard:false, rec:false, campHint:'Ohakune', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/whanganui-journey/', isNew:false, multiDay:true, multiDayPart:3, multiDayTotal:3, multiDayGroup:'whanganui' },
-  { id:'ni-whanganui-overnighter-1', coords:[-39.4774,175.0436], name:'Whanganui Overnighter Day 1: Pipiriki → Tīeke Kāinga (jet boat + canoe)', zone:'Tongariro', baseZone:'Tongariro', types:['paddle','hike'], dist:15, gain:100, actHrs:7, driveFromBase:1.3, notes:'The river in a day and a half with Whanganui River Adventures. Check in at Pipiriki at 9am to pack the barrels; the jet boat leaves at 10am. Walk to the Bridge to Nowhere (about 40 min), lunch there, then paddle about 2 hours (12 km) to Tīeke Kāinga. The paddling is unguided. NZ$275 each, minimum two adults (Dec 2026); bring food, sleeping bag, cooker and a tent if camping. The DOC hut ($35) or campsite ($19) is booked separately. No alcohol at Tīeke. Book by phone on 0800 862 743, and ask whether the Raetihi to Pipiriki road is open.', hard:false, rec:false, book:true, bookNote:'Whanganui River Adventures, then Tīeke hut or campsite (DOC)', campHint:'Tīeke', link:'https://www.whanganuiriveradventures.co.nz/the-overnighter/', isNew:false, multiDay:true, multiDayPart:1, multiDayTotal:2, multiDayGroup:'whanganui-overnighter' },
-  { id:'ni-whanganui-overnighter-2', coords:[-39.4774,175.0436], name:'Whanganui Overnighter Day 2: Tīeke Kāinga → Pipiriki', zone:'Tongariro', baseZone:'Tongariro', types:['paddle'], dist:20, gain:0, actHrs:5, driveFromBase:0, notes:'Paddle about 20 km back to the van at Pipiriki, 4–5 hours by the company’s times (DOC says 4–6). Check the river level and forecast first: don’t set off if the river is rising.', hard:false, rec:false, link:'https://www.whanganuiriveradventures.co.nz/the-overnighter/', isNew:false, multiDay:true, multiDayPart:2, multiDayTotal:2, multiDayGroup:'whanganui-overnighter' },
-  { id:'ni-bridge-to-nowhere', coords:[-39.4774,175.0436], name:'Bridge to Nowhere — Jet Boat + Walk from Pipiriki', zone:'Tongariro', baseZone:'Tongariro', types:['scenic','hike'], dist:6, gain:100, actHrs:4, driveFromBase:1.25, notes:'If you’re not doing the river journey: jet boat up the Whanganui from Pipiriki to Mangapurua Landing, then a 3 km (≈90 min return) walk to the 1936 concrete bridge left behind by a failed soldier settlement. ~1h15 from Ohakune via Raetihi; the Pipiriki road is narrow and winding.', hard:false, rec:false, book:true, bookNote:'Jet boat from Pipiriki', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/bridge-to-nowhere-walk/', isNew:false },
+  { id:'ni-whanganui-overnighter-1', coords:[-39.4774,175.0436], name:'Whanganui Overnighter Day 1: Pipiriki → Tīeke Kāinga (jet boat + canoe)', zone:'Whanganui River', baseZone:'Whanganui River', types:['paddle','hike'], dist:15, gain:100, actHrs:7, driveFromBase:0, notes:'The river in a day and a half with Whanganui River Adventures. Check in at Pipiriki at 9am to pack the barrels; the jet boat leaves at 10am. Walk to the Bridge to Nowhere (about 40 min), lunch there, then paddle about 2 hours (12 km) to Tīeke Kāinga. The paddling is unguided. NZ$275 each, minimum two adults (Dec 2026); bring food, sleeping bag, cooker and a tent if camping. The DOC hut ($35) or campsite ($19) is booked separately. No alcohol at Tīeke. Book by phone on 0800 862 743, and ask whether the Raetihi to Pipiriki road is open.', hard:false, rec:false, book:true, bookNote:'Whanganui River Adventures, then Tīeke hut or campsite (DOC)', campHint:'Tīeke', link:'https://www.whanganuiriveradventures.co.nz/the-overnighter/', isNew:false, multiDay:true, multiDayPart:1, multiDayTotal:2, multiDayGroup:'whanganui-overnighter' },
+  { id:'ni-whanganui-overnighter-2', coords:[-39.4774,175.0436], name:'Whanganui Overnighter Day 2: Tīeke Kāinga → Pipiriki', zone:'Whanganui River', baseZone:'Whanganui River', types:['paddle'], dist:20, gain:0, actHrs:5, driveFromBase:0, notes:'Paddle about 20 km back to the van at Pipiriki, 4–5 hours by the company’s times (DOC says 4–6). Check the river level and forecast first: don’t set off if the river is rising.', hard:false, rec:false, link:'https://www.whanganuiriveradventures.co.nz/the-overnighter/', isNew:false, multiDay:true, multiDayPart:2, multiDayTotal:2, multiDayGroup:'whanganui-overnighter' },
+  { id:'ni-bridge-to-nowhere', coords:[-39.4774,175.0436], name:'Bridge to Nowhere — Jet Boat + Walk from Pipiriki', zone:'Whanganui River', baseZone:'Whanganui River', types:['scenic','hike'], dist:6, gain:100, actHrs:4, driveFromBase:0, notes:'If you’re not doing the river journey: jet boat up the Whanganui from Pipiriki to Mangapurua Landing, then a 3 km (≈90 min return) walk to the 1936 concrete bridge left behind by a failed soldier settlement. ~1h15 from Ohakune via Raetihi; the Pipiriki road is narrow and winding.', hard:false, rec:false, book:true, bookNote:'Jet boat from Pipiriki', link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/manawatu-whanganui/places/whanganui-national-park/things-to-do/tracks/bridge-to-nowhere-walk/', isNew:false },
   { id:'ni-tnc', coords:[-39.2000,175.5419], name:'Tongariro Northern Circuit (multi-day — plan with DOC)', zone:'Tongariro', baseZone:'Tongariro', types:['hike'], dist:43, gain:1600, actHrs:20, driveFromBase:0, notes:'3–4 day loop around Ngāuruhoe taking in the Crossing plus Oturere’s lava desert and Waihohonu Hut. The whole loop is open again (DOC, 18 Dec 2026): the Whakapapa → Mangatepopo section has reopened after the 2025 fire, and the new 28-bed Oturere Hut is open. Book huts with DOC. For one night at Mangatepopo Hut, use the two day legs listed next to this entry.', hard:true, rec:false, book:true, bookNote:'Great Walk huts (DOC)', link:'https://www.doc.govt.nz/tongarironortherncircuit', isNew:false },
   // Day legs: distance from DOC; climb measured along the track on LINZ 1 m LiDAR (dips under 5 m ignored);
   // actHrs is plain Naismith (5 km/h + 1 h per 600 m up), no pace adjustment and no breaks, at Conor's request.
@@ -3100,11 +3120,11 @@ ACTIVITIES.push(...NI_ACTIVITIES, ...SI_NW_ACTIVITIES);
 // ═══════════════════════════════════════════════════════
 // ZONE ROUTE ORDER (for conflict detection)
 // ═══════════════════════════════════════════════════════
-const NI_ZONES = new Set(['Auckland','Whangarei','Bay of Islands','Far North','Kauri Coast','Thames','Coromandel Town','Hahei','Tauranga','Rotorua','East Cape','Gisborne','Waikaremoana','Napier','Taupo','Tongariro','Wharepapa','Raglan','Waitomo','Taranaki','Wairarapa','Wellington']);
+const NI_ZONES = new Set(['Auckland','Whangarei','Bay of Islands','Far North','Kauri Coast','Thames','Coromandel Town','Hahei','Tauranga','Rotorua','East Cape','Gisborne','Waikaremoana','Napier','Taupo','Tongariro','Wharepapa','Raglan','Waitomo','Taranaki','Whanganui River','Wairarapa','Wellington']);
 const ZONE_ORDER = [
   // North Island — suggested loop from Auckland, finishing at Wellington for the ferry
   'Auckland','Whangarei','Bay of Islands','Far North','Kauri Coast','Thames','Coromandel Town','Hahei','Tauranga','Rotorua',
-  'East Cape','Gisborne','Waikaremoana','Napier','Taupo','Tongariro','Wharepapa','Raglan','Waitomo','Taranaki','Wairarapa','Wellington',
+  'East Cape','Gisborne','Waikaremoana','Napier','Taupo','Tongariro','Wharepapa','Raglan','Waitomo','Taranaki','Whanganui River','Wairarapa','Wellington',
   // South Island — north-west & West Coast first, then the rest of the island
   'Picton','Marlborough Sounds','Blenheim','Nelson','Marahau','Takaka','Heaphy','Nelson Lakes','Karamea','Westport','Punakaiki','Hokitika',
   'Franz Josef','Fox Glacier','Haast','Wanaka','Glenorchy','Queenstown','Te Anau','Milford','Bluff','Stewart Island','Dunedin',
@@ -3333,9 +3353,27 @@ function getEffortScore(dayIdx) {
   return driveScore+gainScore+actScore;
 }
 
-// Hard day = gain>800m OR total hrs>10
+// Kilometres on foot for a day. Rides and paddles don't count: 30 km on a bike is not 30 km of walking.
+function getDayFootKm(dayIdx) {
+  const onFoot = a => (a.types||[]).some(t=>t==='hike'||t==='run') && !(a.types||[]).some(t=>t==='bike'||t==='paddle');
+  return getDayActs(`day-${dayIdx}`).reduce((s,a)=>s+(onFoot(a)?(a.dist||0):0),0);
+}
+
+// One rule for how big a day is: 0 green, 1 amber, 2 red. The day's bar, the strip of dashes
+// at the top and the hard-day counts all use it. Hours are driving plus activity.
+const DAY_LIMITS = [
+  { hrs:10, gain:800,  km:20 },  // over any of these: amber
+  { hrs:13, gain:1400, km:30 },  // over any of these: red
+];
+function getDayLevel(dayIdx) {
+  const hrs=getTotalHrs(dayIdx), gain=getDayGain(dayIdx), km=getDayFootKm(dayIdx);
+  const over = l => hrs>l.hrs || gain>l.gain || km>l.km;
+  return over(DAY_LIMITS[1]) ? 2 : over(DAY_LIMITS[0]) ? 1 : 0;
+}
+
+// Hard day = amber or red
 function isHardDay(dayIdx) {
-  return getDayGain(dayIdx)>800 || getTotalHrs(dayIdx)>10;
+  return getDayLevel(dayIdx)>0;
 }
 
 // Rolling 3-day hard count
@@ -3383,6 +3421,12 @@ function getDayWarnings(dayIdx) {
   // Day overloaded
   if(total>13) warns.push({type:'warn',msg:`Day very overloaded: ~${total.toFixed(1)}h total (drive + activity)`});
   else if(total>10) warns.push({type:'warn',msg:`Long day: ~${total.toFixed(1)}h total committed`});
+  // Red for the walking itself, not the hours: say why
+  const footKm=getDayFootKm(dayIdx), red=DAY_LIMITS[1];
+  if(total<=red.hrs && (gain>red.gain || footKm>red.km)){
+    const why=[footKm>red.km?`${footKm} km on foot`:'', gain>red.gain?`${gain.toLocaleString('en-NZ')} m of climb`:''].filter(Boolean).join(' and ');
+    warns.push({type:'info',msg:`Very big day: ${why}`});
+  }
 
   // Physical fatigue
   const rolling=getRolling3Hard(dayIdx);
@@ -3553,10 +3597,8 @@ function getTripFatigue() {
 // ═══════════════════════════════════════════════════════
 // RENDER
 // ═══════════════════════════════════════════════════════
-function loadBarColor(pct){
-  if(pct>90) return '#d06030';
-  if(pct>70) return '#d4b040';
-  return '#52a028';
+function loadBarColor(dayIdx){
+  return ['#52a028','#d4b040','#d06030'][getDayLevel(dayIdx)];
 }
 
 function renderProgressBar(){
@@ -3565,8 +3607,8 @@ function renderProgressBar(){
   for(let i=0;i<tripConfig.numDays;i++){
     const acts=getDayActs(`day-${i}`);
     let cls='';
-    if(acts.length&&getTotalHrs(i)>13) cls='overloaded';
-    else if(acts.length&&isHardDay(i)) cls='heavy';
+    if(acts.length&&getDayLevel(i)===2) cls='overloaded';
+    else if(acts.length&&getDayLevel(i)===1) cls='heavy';
     else if(acts.length) cls='has-activity';
     html+=`<div class="trip-prog-day ${cls}" title="${DAYS[i].dayName} ${DAYS[i].dayNum}"></div>`;
   }
@@ -3712,7 +3754,7 @@ function renderDays(){
     const actH=getActHrs(i);
     const gain=getDayGain(i);
     const loadPct=Math.min(100,(total/14)*100);
-    const loadCol=loadBarColor(loadPct);
+    const loadCol=loadBarColor(i);
     const expanded=state.expandedDays.has(day.id);
     const hasWarn=warns.some(w=>w.type==='warn');
     const hasActs=acts.length>0;
@@ -3964,7 +4006,7 @@ function renderDayEffort(dayIdx) {
   const loadPct = Math.min(100,(total/14)*100);
   const fill = card.querySelector('.day-load-bar-fill');
   const lbl = card.querySelector('.day-load-label');
-  if (fill) { fill.style.width = loadPct + '%'; fill.style.background = loadBarColor(loadPct); }
+  if (fill) { fill.style.width = loadPct + '%'; fill.style.background = loadBarColor(i); }
   if (lbl) lbl.textContent = total.toFixed(1) + 'h';
 
   // Update effort chips
