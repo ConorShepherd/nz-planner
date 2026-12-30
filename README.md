@@ -152,8 +152,8 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - A campsite's `coords` is where you drive to. For one reached by boat or on foot, use the wharf or track end and set `boatIn:true` so it is not picked as the default after a day trip. Huts keep the hut's own position
 - If you can't confirm where a campsite is, add its name to `ROUGH_POINTS`; those are never the default unless the zone has nothing else
 
-### Activity Catalogue — 227 activities across 49 zones
-- 130 North Island, 97 South Island (incl. the ferry item)
+### Activity Catalogue — 228 activities across 49 zones
+- 131 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
 ### Campsite System
@@ -303,7 +303,7 @@ Mackenzie → Peel Forest → Lewis Pass → Hanmer → Kaikoura → Arthurs Pas
 
 ---
 
-## Activity Index (227 activities)
+## Activity Index (228 activities)
 
 Zone strings use ASCII — no macrons (`'Kaikoura'` not `'Kaikōura'`, `'Taupo'` not `'Taupō'`).
 ID prefixes: `ni-` = North Island (plus the ferry), `si-` = South Island NW additions (Oct 2026), unprefixed = March 2026 South Island catalogue.
@@ -311,13 +311,13 @@ Full details (coords, dist, gain, hours, notes, links) live in `ACTIVITIES`, `NI
 
 Markers: ¹ hard · ² book ahead · ³ LOTR
 
-### North Island (130)
+### North Island (131)
 | Zone | # | Activity IDs |
 |---|---|---|
 | Auckland | 12 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-hillary-north-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder` |
 | Whangarei | 5 | `ni-mangawhai`, `ni-waipu-caves`, `ni-bream-head`, `ni-poor-knights`², `ni-abbey-caves` |
 | Bay of Islands | 7 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri`, `ni-dukes-nose` |
-| Far North | 2 | `ni-cape-reinga`, `ni-te-paki-dunes` |
+| Far North | 3 | `ni-cape-reinga`, `ni-herangi-hill`, `ni-te-paki-dunes` |
 | Kauri Coast | 5 | `ni-tane-mahuta`, `ni-trounson-kiwi`, `ni-kai-iwi`, `ni-hokianga`, `ni-maunganui-bluff` |
 | Thames | 3 | `ni-pinnacles`¹², `ni-karangahake`, `ni-miranda` |
 | Coromandel Town | 3 | `ni-coastal-walkway`, `ni-new-chums`, `ni-driving-creek`² |
