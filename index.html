@@ -2491,6 +2491,16 @@ function getDefaultCampIdx(dayIdx) {
   return best;
 }
 
+// A chosen camp is a position in one zone's list. When an edit moves a night to another zone,
+// that position would point at some other place there, shown as if it had been chosen. Drop it.
+function editDays(fn) {
+  const before = DAYS.map((_, i) => getNightZone(i));
+  fn();
+  DAYS.forEach((d, i) => {
+    if (state.selectedCamp[d.id] !== undefined && getNightZone(i) !== before[i]) delete state.selectedCamp[d.id];
+  });
+}
+
 // Get the effective camp index for a day (user selection or smart default)
 function getEffectiveCampIdx(dayIdx) {
   const dayId = `day-${dayIdx}`;
@@ -2717,6 +2727,10 @@ const DRIVE = {
     ['Tongariro','Wellington',4.25], ['Tongariro','Wairarapa',4.0],
     ['Wharepapa','Waitomo',1.0], ['Wharepapa','Raglan',1.25], ['Raglan','Waitomo',1.25],
     ['Waitomo','Taranaki',2.5], ['Taranaki','Wellington',4.5], ['Taranaki','Wairarapa',4.75], ['Wairarapa','Wellington',1.25],
+    // Direct roads the table lacked, so the route was worked out as a detour (Thames to Taranaki came out
+    // as 6.25 h by way of Auckland). Times from OSRM, Dec 2026, which the rest of the table matches closely.
+    ['Thames','Raglan',1.75], ['Thames','Wharepapa',2.0], ['Thames','Waitomo',2.25], ['Thames','Taranaki',4.5],
+    ['East Cape','Tauranga',4.25], ['Dunedin','Mackenzie',4.0], ['Dunedin','Peel Forest',4.0], ['Dunedin','Mt Cook',4.25],
     // Cook Strait ferry (sailing + check-in)
     ['Wellington','Picton',4.5],
     // South Island north-west / West Coast / Lewis Pass
@@ -2810,7 +2824,7 @@ const ACTIVITIES = [
   { id:'ben-lomond', coords:[-45.0289,168.6563], name:'Ben Lomond, Queenstown', zone:'Glenorchy', baseZone:'Queenstown', types:['hike'], dist:11, gain:1438, actHrs:4.5, driveFromBase:0, notes:'Take Gondola ($45) to shorten to ~900m gain. Unmarked above saddle. Best as Queenstown pass-through on way to Te Anau.', hard:true, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/queenstown-area/things-to-do/ben-lomond-track/', isNew:false },
   // FIORDLAND
   { id:'gertrude', coords:[-44.7684,168.0029], name:'Gertrude Saddle', zone:'Te Anau', baseZone:'Te Anau', types:['hike'], dist:10, gain:700, actHrs:4.5, driveFromBase:1.33, notes:'Arguably the best day hike in Fiordland. No crowds, no booking. Boulder scrambling on upper section. Views directly over Milford Sound. Check DOC for rockfall/avalanche status on Homer Tunnel road.', hard:true, rec:true, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/things-to-do/tracks/gertrude-saddle-route/', isNew:true },
-  { id:'milford-kayak', coords:[-44.6757,167.9296], name:'Milford Sound — Kayaking', zone:'Te Anau', baseZone:'Te Anau', types:['paddle'], dist:0, gain:0, actHrs:5, driveFromBase:2.5, notes:"Rosco's Milford Kayaks recommended. Half/full-day. Gets you away from cruise ships. Best after rain (waterfall season). Combine with Gertrude Saddle to justify the drive.", hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/', isNew:false },
+  { id:'milford-kayak', coords:[-44.6757,167.9296], name:'Milford Sound — Kayaking', zone:'Te Anau', baseZone:'Te Anau', types:['paddle'], dist:0, gain:0, actHrs:5, driveFromBase:1.75, notes:"Rosco's Milford Kayaks recommended. Half/full-day. Gets you away from cruise ships. Best after rain (waterfall season). Combine with Gertrude Saddle to justify the drive.", hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/fiordland/places/fiordland-national-park/', isNew:false },
   { id:'kepler', coords:[-45.4425,167.6897], name:'KEPLER Day 1: Control Gates → Iris Burn', zone:'Te Anau', baseZone:'Te Anau', types:['hike'], dist:27, gain:800, actHrs:8, driveFromBase:0.08, notes:'Great Walk — was booked for the Mar 2026 trip; needs a new booking. ~27km, 800m gain. The ridge from Luxmore to Iris Burn is world-class alpine walking.', hard:true, rec:true, link:'https://www.doc.govt.nz/keplertrack' },
   { id:'kepler2', coords:[-45.4425,167.6897], name:'Kepler Day 2: Iris Burn → Control Gates (full loop)', zone:'Te Anau', baseZone:'Te Anau', types:['hike'], dist:30, gain:600, actHrs:7, driveFromBase:0, notes:'Full loop back via Hanging Valley shelter to Control Gates. ~30km, 600m gain, 7h. Big day but completes the circuit. Place immediately after Day 1.', hard:true, rec:true, link:'https://www.doc.govt.nz/keplertrack', isNew:false },
 
@@ -3395,7 +3409,7 @@ function getDayWarnings(dayIdx) {
   const gain=getDayGain(dayIdx);
 
   // Public holidays (shown even on empty days)
-  const hol = DAYS[dayIdx] ? getHoliday(DAYS[dayIdx].date) : null;
+  const hol = getDayHoliday(dayIdx);
   if(hol) warns.push({type:'info', msg:`${hol.name} — ${hol.note}`});
 
   if(!acts.length) return warns;
@@ -3478,7 +3492,18 @@ function _nearestMonday(y, m, d) {
   return _addDays(t, back < fwd ? -back : fwd);
 }
 const HOL_NOTE = 'public holiday: many shops, i-SITEs and tour operators closed or on reduced hours; campsites and tracks busy';
-function getHoliday(date) {
+// A regional anniversary only counts where you are that day
+const HOL_REGIONS = {
+  wellington: ['Wellington','Wairarapa','Whanganui River'],
+  auckland: ['Auckland','Whangarei','Bay of Islands','Far North','Kauri Coast','Thames','Coromandel Town','Hahei','Tauranga','Rotorua','East Cape','Gisborne','Taupo','Tongariro','Wharepapa','Raglan','Waitomo'],
+  nelson: ['Nelson','Marahau','Takaka','Heaphy','Nelson Lakes'],
+};
+function getDayHoliday(dayIdx) {
+  if (!DAYS[dayIdx]) return null;
+  const acts = getDayActs(`day-${dayIdx}`);
+  return getHoliday(DAYS[dayIdx].date, acts.length ? acts[0].baseZone : getPrevZone(dayIdx));
+}
+function getHoliday(date, zone) {
   if (!date) return null;
   const y = date.getFullYear();
   const same = a => a.getFullYear()===y && a.getMonth()===date.getMonth() && a.getDate()===date.getDate();
@@ -3495,12 +3520,12 @@ function getHoliday(date) {
     else if (w === 5) list.push({ d:_addDays(d1,3), name:n2+' (observed)', short:n2+' (obs.)' });
   }
   list.push(
-    { d:_nearestMonday(y,0,22), name:'Wellington Anniversary Day (Wellington region)', short:'Wgtn Anniversary', regional:true },
-    { d:_nearestMonday(y,0,29), name:'Auckland Anniversary Day (Auckland & Northland)', short:'Akl Anniversary', regional:true },
-    { d:_nearestMonday(y,1,1),  name:'Nelson Anniversary Day (Nelson region)', short:'Nelson Anniversary', regional:true },
+    { d:_nearestMonday(y,0,22), name:'Wellington Anniversary Day (Wellington region)', short:'Wgtn Anniversary', regional:true, zones:HOL_REGIONS.wellington },
+    { d:_nearestMonday(y,0,29), name:'Auckland Anniversary Day (Auckland & Northland)', short:'Akl Anniversary', regional:true, zones:HOL_REGIONS.auckland },
+    { d:_nearestMonday(y,1,1),  name:'Nelson Anniversary Day (Nelson region)', short:'Nelson Anniversary', regional:true, zones:HOL_REGIONS.nelson },
   );
   const hit = list.find(h => same(h.d));
-  if (!hit) return null;
+  if (!hit || (hit.regional && zone && !hit.zones.includes(zone))) return null;
   let note = hit.regional ? 'regional public holiday: some local businesses closed; busier roads and campsites' : HOL_NOTE;
   if (hit.name === 'Christmas Day') note = 'restricted trading: almost all shops shut and most tours don’t run. Stock up on the 24th and plan a hike or beach day.';
   return { ...hit, note };
@@ -3698,7 +3723,7 @@ function renderFatigueChart(){
     const s=scores[i];
     const pct=s/max;
     const h=Math.max(pct*32,s>0?2:0);
-    const col=s>7?'#d06030':s>5?'#d4b040':s>2?'#52a028':'#3a6030';
+    const col=loadBarColor(i); // same rule as the day's bar
     html+=`<div class="fatigue-bar-col">
       <div class="fatigue-bar" style="height:${h}px;background:${col}"></div>
       <div class="fatigue-bar-lbl">${DAYS[i].dayNum}</div>
@@ -3726,7 +3751,7 @@ function renderFatigueBanner(){
 }
 
 function renderHeaderBadges(){
-  const total=new Set(Object.values(state.scheduled).flat()).size;
+  const total=new Set(Object.values(state.scheduled).flat().filter(id=>ACTIVITIES.some(a=>a.id===id))).size; // built-in ones, to match the total
   document.getElementById('badge-sched').textContent=`${total} / ${ACTIVITIES.length} planned`;
 
   const allWarns=DAYS.flatMap((_,i)=>getDayWarnings(i).filter(w=>w.type==='warn'));
@@ -3772,7 +3797,7 @@ function renderDays(){
       <div class="day-header" data-day="${day.id}">
         <div class="day-num-badge${hasActs?' active':''}">${day.dayNum}</div>
         <div class="day-info">
-          <div class="day-label">${isToday?'<span class="today-lbl">Today</span> · ':''}${day.dayName} ${day.month}${(()=>{const h=getHoliday(day.date);return h?` · <span class="hol-lbl">${h.short}</span>`:'';})()}${i===0&&tripConfig.arrivalAirport?` · ✈ ${tripConfig.arrivalAirport}`:''}</div>
+          <div class="day-label">${isToday?'<span class="today-lbl">Today</span> · ':''}${day.dayName} ${day.month}${(()=>{const h=getDayHoliday(i);return h?` · <span class="hol-lbl">${h.short}</span>`:'';})()}${i===0&&tripConfig.arrivalAirport?` · ✈ ${tripConfig.arrivalAirport}`:''}</div>
           <div class="day-summary">${summaryText}</div>
         </div>
         <div class="day-load-wrap">
@@ -3908,8 +3933,10 @@ function renderDays(){
     btn.addEventListener('click',e=>{
       e.stopPropagation();
       const {day,act}=btn.dataset;
-      state.scheduled[day]=(state.scheduled[day]||[]).filter(id=>id!==act);
-      if(!state.scheduled[day].length) delete state.scheduled[day];
+      editDays(()=>{
+        state.scheduled[day]=(state.scheduled[day]||[]).filter(id=>id!==act);
+        if(!state.scheduled[day].length) delete state.scheduled[day];
+      });
       renderAll();
     });
   });
@@ -3953,7 +3980,7 @@ function renderDays(){
     btn.addEventListener('click', e=>{
       e.stopPropagation();
       const dayId = btn.dataset.day;
-      state.driveEve[dayId] = !state.driveEve[dayId];
+      editDays(()=>{ state.driveEve[dayId] = !state.driveEve[dayId]; });
       renderAll();
     });
   });
@@ -4287,7 +4314,7 @@ function renderDraft() {
     const moves = u.pinned ? null : [...draftMoves(u).keys()];
     const lines = u.days.map((from, k) => {
       const p = u.start + k, info = draft.info[from], acts = getDayActs(`day-${p}`);
-      const hol = getHoliday(DAYS[p].date), camp = getDayCamp(p)?.name || '';
+      const hol = getDayHoliday(p), camp = getDayCamp(p)?.name || '';
       const notes = [];
       if (from !== p && info.booked) notes.push(['warn', `📌 Booked for ${dayDate(from)}: change the booking too`]);
       if (camp) notes.push(camp !== info.camp ? ['warn', `⛺ ${camp}${info.camp ? ` (was ${info.camp})` : ''}`] : ['', `⛺ ${camp}`]);
@@ -4597,12 +4624,14 @@ function renderSheet(){
     btn.addEventListener('click', e=>{
       e.stopPropagation();
       const id=btn.dataset.delCustom;
-      state.customActivities=state.customActivities.filter(a=>a.id!==id);
-      // Remove from schedule too
-      for(const dayId of Object.keys(state.scheduled)){
-        state.scheduled[dayId]=state.scheduled[dayId].filter(aid=>aid!==id);
-        if(!state.scheduled[dayId].length) delete state.scheduled[dayId];
-      }
+      editDays(()=>{
+        state.customActivities=state.customActivities.filter(a=>a.id!==id);
+        // Remove from schedule too
+        for(const dayId of Object.keys(state.scheduled)){
+          state.scheduled[dayId]=state.scheduled[dayId].filter(aid=>aid!==id);
+          if(!state.scheduled[dayId].length) delete state.scheduled[dayId];
+        }
+      });
       delete state.userNotes[id];
       renderAll();
       renderSheet();
@@ -4637,7 +4666,7 @@ function renderSheet(){
 
     if(state.editingCustomId){
       const idx=state.customActivities.findIndex(a=>a.id===state.editingCustomId);
-      if(idx>=0) state.customActivities[idx]={...state.customActivities[idx],name,zone,baseZone:zone,types,dist,gain,actHrs,notes,link,hard};
+      if(idx>=0) editDays(()=>{ state.customActivities[idx]={...state.customActivities[idx],name,zone,baseZone:zone,types,dist,gain,actHrs,notes,link,hard}; });
     } else {
       const id='custom-'+Date.now();
       state.customActivities.push({id,name,zone,baseZone:zone,types,dist,gain,actHrs,notes,link,hard,isCustom:true});
@@ -4656,10 +4685,12 @@ function renderSheet(){
 }
 
 function placeActivity(actId, dayId){
-  if(!state.scheduled[dayId]) state.scheduled[dayId]=[];
-  if(!state.scheduled[dayId].includes(actId)){
-    state.scheduled[dayId].push(actId);
-  }
+  editDays(()=>{
+    if(!state.scheduled[dayId]) state.scheduled[dayId]=[];
+    if(!state.scheduled[dayId].includes(actId)){
+      state.scheduled[dayId].push(actId);
+    }
+  });
   state.selectedActivity=null;
   updatePlaceBanner();
   // Expand the day we just added to
@@ -4994,6 +5025,8 @@ function getSerializableState() {
 }
 
 // ── CSV EXPORT ──
+// The date as the calendar shows it. toISOString() gives the UTC date, which in New Zealand is the day before.
+const isoDate = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function exportCSV() {
   const allActs = [...ACTIVITIES, ...state.customActivities];
   const actMap = {};
@@ -5004,7 +5037,7 @@ function exportCSV() {
   DAYS.forEach(day => {
     const acts = state.scheduled[day.id] || [];
     if (!acts.length) {
-      rows.push([day.idx + 1, day.date.toISOString().slice(0,10), '', '', '', '', '', '', '', '', '', '']);
+      rows.push([day.idx + 1, isoDate(day.date), '', '', '', '', '', '', '', '', '', '']);
     } else {
       acts.forEach(actId => {
         const a = actMap[actId];
@@ -5013,7 +5046,7 @@ function exportCSV() {
         const driveEve = state.driveEve[day.id] ? '1' : '0';
         rows.push([
           day.idx + 1,
-          day.date.toISOString().slice(0,10),
+          isoDate(day.date),
           `"${(a.name||'').replace(/"/g,'""')}"`,
           a.zone || '',
           (a.types||[]).join('|'),
@@ -5397,17 +5430,21 @@ function renderMap() {
   mapLayers = [];
 
   // Collect ordered zones from scheduled days
+  // orderedZones: each zone once, for the numbered markers. visits: every stay in order,
+  // so the line goes back through a zone the plan returns to.
   const orderedZones = [];
-  const seenZones = new Set();
+  const visits = [];
 
   for (let i = 0; i<tripConfig.numDays;i++) {
     const acts = getDayActs(`day-${i}`);
     for (const a of acts) {
       const zone = a.baseZone;
-      if (zone && zc(zone) && !seenZones.has(zone)) {
-        seenZones.add(zone);
-        orderedZones.push({ zone, actName: a.name, dayIdx: i });
-      }
+      if (!zone || !zc(zone)) continue;
+      if (!visits.length || visits[visits.length-1] !== zone) visits.push(zone);
+      let z = orderedZones.find(x => x.zone === zone);
+      if (!z) orderedZones.push(z = { zone, days: [] });
+      const day = z.days.find(d => d.dayIdx === i);
+      if (day) day.names.push(a.name); else z.days.push({ dayIdx: i, names: [a.name] });
     }
   }
 
@@ -5421,7 +5458,7 @@ function renderMap() {
 
   // Draw route line: start airport → planned zones in order → end airport
   if (orderedZones.length >= 1) {
-    const latlngs = [zc(startZone()), ...orderedZones.map(z => zc(z.zone)), zc(endZone())].filter(Boolean);
+    const latlngs = [zc(startZone()), ...visits.map(zc), zc(endZone())].filter(Boolean);
     const line = L.polyline(latlngs, {
       color: '#2f7d12',
       weight: 3,
@@ -5452,8 +5489,10 @@ function renderMap() {
       iconAnchor: [size/2, size/2],
     });
 
-    const day = DAYS[z.dayIdx];
-    const popup = `<div style="font-family:monospace;font-size:11px;color:#0d1a10;min-width:120px"><strong>${z.zone}</strong><br><span style="color:#444">${day.dayName} ${day.dayNum} ${day.month}</span><br>${z.actName}</div>`;
+    const popup = `<div style="font-family:monospace;font-size:11px;color:#0d1a10;min-width:120px;max-height:220px;overflow-y:auto"><strong>${z.zone}</strong>${z.days.map(d => {
+      const day = DAYS[d.dayIdx];
+      return `<br><span style="color:#444">${day.dayName} ${day.dayNum} ${day.month}</span><br>${d.names.join('<br>')}`;
+    }).join('')}</div>`;
 
     const marker = L.marker(coord, { icon })
       .bindPopup(popup)
