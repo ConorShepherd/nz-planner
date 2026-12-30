@@ -1304,6 +1304,61 @@ body {
 .book-sub { font-size: 10.5px; color: var(--text3); }
 .book-row a { color: #70c8e0; text-decoration: none; font-family: var(--mono); font-size: 11px; padding: 0 2px; }
 .book-tick { width: 15px; text-align: center; color: #e08060; flex-shrink: 0; }
+
+/* ── DRAFT MODE (move days) ── */
+.csv-pill.draft-start { border-color: rgba(120,200,72,0.35); color: var(--accent); }
+.draft-bar { display: none; }
+body.drafting .draft-bar {
+  display: flex; align-items: center; gap: 8px;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 70;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #2c2812; border-top: 2px solid var(--gold);
+}
+.draft-bar-info { flex: 1; min-width: 0; font-size: 11px; line-height: 1.35; color: var(--text); }
+.draft-bar-info strong { display: block; font-weight: 500; font-size: 13px; color: var(--gold); }
+.draft-bar button {
+  min-height: 46px; padding: 0 14px; border-radius: 8px; font-family: var(--sans); font-size: 13px; font-weight: 500; cursor: pointer;
+  background: var(--bg3); border: 1px solid var(--border2); color: var(--text); flex-shrink: 0;
+}
+.draft-bar button.confirm { border-color: var(--ember); color: #f0a080; }
+.draft-bar #draft-lock { background: var(--accent); border-color: var(--accent); color: #0a1a0a; }
+.draft-bar #draft-lock:disabled { opacity: 0.35; }
+body.drafting #fatigue-banner, body.drafting #trip-summary, body.drafting #fatigue-chart-wrap, body.drafting #book-card,
+body.drafting .settings-btn, body.drafting .draft-start, body.drafting .no-draft { display: none !important; }
+body.drafting .sync-toast { bottom: 130px; }
+.draft-help { font-size: 12px; line-height: 1.5; color: var(--text2); margin: 2px 2px 10px; }
+.draft-unit {
+  display: flex; align-items: stretch; margin-bottom: 6px; position: relative;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.draft-unit.moved { border-color: rgba(212,176,64,0.55); }
+.draft-unit.pinned { background: transparent; border-style: dashed; }
+.draft-unit.dragging { z-index: 5; background: var(--bg4); border-color: var(--gold); box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
+.draft-unit.landing { outline: 2px dashed var(--gold); outline-offset: 1px; }
+.draft-pin {
+  width: 46px; flex-shrink: 0; border: none; background: none; color: var(--accent); cursor: pointer; padding: 6px 0;
+  font-family: var(--serif); font-style: italic; font-size: 20px; line-height: 1.1;
+}
+.draft-pin span { display: block; font-size: 12px; font-style: normal; margin-top: 3px; opacity: 0.4; }
+.draft-unit.pinned .draft-pin { color: var(--text2); }
+.draft-unit.pinned .draft-pin span { opacity: 1; }
+.draft-days { flex: 1; min-width: 0; padding: 8px 4px 8px 0; }
+.draft-day + .draft-day { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.draft-name {
+  font-size: 13px; line-height: 1.3; color: var(--text); margin-top: 2px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.draft-name.empty { color: var(--text3); }
+.draft-was { color: var(--gold); }
+.draft-note { font-size: 11px; line-height: 1.4; color: var(--text2); margin-top: 3px; }
+.draft-note.warn { color: #e08060; }
+.draft-move { display: flex; align-items: center; flex-shrink: 0; }
+.draft-move button {
+  width: 38px; min-height: 48px; height: 100%; border: none; background: none; color: var(--text2); font-size: 15px; cursor: pointer;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.draft-move button:disabled { opacity: 0.2; }
+.draft-move .draft-grip { touch-action: none; cursor: grab; font-size: 18px; color: var(--text3); }
 </style>
 </head>
 <body>
@@ -1323,8 +1378,9 @@ body {
       <span id="sync-label">Connect &amp; Share</span>
     </div>
     <div class="csv-pill" id="today-btn" onclick="goToToday()" style="display:none">📅 Today</div>
-    <div class="csv-pill" onclick="exportCSV()" title="Export plan to CSV">⬇ Export CSV</div>
-    <label class="csv-pill" title="Import plan from CSV">⬆ Import CSV<input type="file" accept=".csv" id="csv-import-input" style="display:none" onchange="importCSV(event)"></label>
+    <button class="csv-pill draft-start" onclick="startDraft()">↕ Move days</button>
+    <div class="csv-pill no-draft" onclick="exportCSV()" title="Export plan to CSV">⬇ Export CSV</div>
+    <label class="csv-pill no-draft" title="Import plan from CSV">⬆ Import CSV<input type="file" accept=".csv" id="csv-import-input" style="display:none" onchange="importCSV(event)"></label>
   </div>
   <div class="trip-progress" id="trip-progress"></div>
 </div>
@@ -1930,6 +1986,13 @@ body {
     </div>
   </div>
   <div class="sheet-body" id="sheet-body"></div>
+</div>
+
+<!-- Draft mode bar -->
+<div class="draft-bar" id="draft-bar">
+  <div class="draft-bar-info" id="draft-bar-info" role="status"></div>
+  <button id="draft-discard" onclick="discardDraft()">Discard</button>
+  <button id="draft-lock" onclick="lockInDraft()">Lock in</button>
 </div>
 
 <!-- Place-mode banner -->
@@ -3112,6 +3175,7 @@ const state = {
   booked: {},                // { actId: true } — ticked off in the book-ahead checklist (synced)
   bookCardOpen: false,
 };
+let draft = null; // set while days are being moved around: see DRAFT MODE
 
 // ═══════════════════════════════════════════════════════
 // HELPERS
@@ -3628,6 +3692,7 @@ function renderHeaderBadges(){
 function typeTag(t){ return `<span class="tag tag-${t}">${t}</span>`; }
 
 function renderDays(){
+  if (draft) { if (!draft.dragging) renderDraft(); return; }
   const container=document.getElementById('days-container');
   const todayIdx=getTodayIdx();
   let html='';
@@ -3926,6 +3991,352 @@ function renderAll(){
   renderSheet();
   if (mapInitialised) renderMap();
   debouncedSave();
+}
+
+// ═══════════════════════════════════════════════════════
+// DRAFT MODE — slide days up and down, then lock in or discard
+// ═══════════════════════════════════════════════════════
+// While drafting, `state` holds a preview (so the map and totals show the draft) and draft.live
+// holds the real plan. Only draft.live is ever saved or synced: see getSerializableState.
+//   draft.order[p] = which day of the real plan now sits on date p (the fly day never moves)
+//   draft.pins     = { real day index: true|false }, where the person changed a lock
+const LS_DRAFT_KEY = 'nz-planner-v2-draft';
+const DRAFT_PARTS = ['scheduled', 'driveEve', 'selectedCamp'];
+const draftParts = src => Object.fromEntries(DRAFT_PARTS.map(k => [k, src[k]]));
+
+// Run fn with another set of days on screen, then put the current one back
+function withDays(days, fn) {
+  const now = draftParts(state);
+  Object.assign(state, days);
+  try { return fn(); } finally { Object.assign(state, now); }
+}
+const dayDate = i => `${DAYS[i].dayName} ${DAYS[i].dayNum} ${DAYS[i].month}`;
+// Compare warnings without their numbers, so "~11.2h" and "~11.4h" count as the same one
+const warnKey = msg => msg.replace(/[\d.]+/g, '#');
+
+// What draft mode needs to know about the real plan
+function readLiveDays() {
+  draft.info = withDays(draft.live, () => DAYS.map((d, i) => {
+    const acts = getDayActs(d.id), next = DAYS[i + 1] ? getDayActs(`day-${i + 1}`) : [];
+    const camp = getDayCamp(i), last = acts[acts.length - 1];
+    const sameTrack = last && last.multiDayGroup && next.some(a => a.multiDayGroup === last.multiDayGroup && a.multiDayPart > last.multiDayPart);
+    return {
+      camp: camp ? camp.name : '',
+      // A walk-in night and the walk out the next morning move as one
+      joinsNext: !!next.length && !!(sameTrack || isWalkIn(camp)),
+      booked: acts.some(a => state.booked[a.id]) || !!camp && camp.type === 'lodging',
+      warns: new Set(getDayWarnings(i).map(w => warnKey(w.msg))),
+      travel: getTransitDrive(i) + getEveningDrive(i),
+    };
+  }));
+}
+
+// The plan with its days in draft order
+function draftDays() {
+  const { live, order } = draft;
+  const at = p => p < order.length ? order[p] : p;
+  const acts = i => (live.scheduled[`day-${i}`] || []).map(getAct).filter(Boolean);
+  const evening = i => !!live.driveEve[`day-${i}`] && acts(i).length > 0;
+  const out = { scheduled: {}, driveEve: {}, selectedCamp: {} };
+  for (let p = 0; p < Math.max(DAYS.length, order.length); p++) {
+    const from = at(p), next = at(p + 1);
+    const put = (part, v) => { if (v !== undefined) out[part][`day-${p}`] = v; };
+    const camp = i => live.selectedCamp[`day-${i}`];
+    put('scheduled', live.scheduled[`day-${from}`] && [...live.scheduled[`day-${from}`]]);
+    put('driveEve', live.driveEve[`day-${from}`]);
+    // The chosen camp is a position in one zone's list, so it can only follow the day that set the zone:
+    // the next day when you drive there the evening before, otherwise the day itself
+    if (next === from + 1) put('selectedCamp', camp(from));
+    else if (evening(next)) { if (next > 0 && acts(next - 1).length) put('selectedCamp', camp(next - 1)); }
+    else if (!evening(from + 1) || acts(from + 1)[0].baseZone === acts(from).at(-1)?.baseZone) put('selectedCamp', camp(from));
+  }
+  // Anything saved past the end of the trip stays where it is
+  for (const part of DRAFT_PARTS) for (const k of Object.keys(live[part])) {
+    if (parseInt(k.slice(4)) >= DAYS.length) out[part][k] = live[part][k];
+  }
+  return out;
+}
+
+const draftMoved = () => draft.order.filter((from, p) => from !== p).length;
+const cleanOrder = n => Array.from({ length: n }, (_, i) => i);
+// False once a moved day is in the past, or the trip's dates have changed
+function draftStillFits() {
+  const n = tripConfig.numDays - 1, today = getTodayIdx();
+  return draft.startDate === tripConfig.startDate && draft.order.length === n &&
+    [...draft.order].sort((a, b) => a - b).every((v, i) => v === i) &&
+    !draft.order.some((from, p) => p < today && from !== p);
+}
+function showDraft() {
+  Object.assign(state, draftDays());
+  if (sync.code) lsSet(LS_DRAFT_KEY, JSON.stringify({
+    code: sync.code, startDate: draft.startDate, order: draft.order, pins: draft.pins, seen: planText(draft.live),
+  }));
+}
+
+function startDraft() {
+  if (draft) return;
+  state.selectedActivity = null;
+  updatePlaceBanner();
+  closeSheet();
+  draft = { live: draftParts(state), order: cleanOrder(tripConfig.numDays - 1), pins: {}, startDate: tripConfig.startDate };
+  readLiveDays();
+  showDraft();
+  document.body.classList.add('drafting');
+  switchTab('plan');
+  renderAll();
+  document.querySelector('.draft-help')?.scrollIntoView({ block: 'center' });
+}
+// Leave draft mode with the real plan back on screen
+function endDraft() {
+  Object.assign(state, draft.live);
+  draft = null;
+  lsDel(LS_DRAFT_KEY);
+  document.body.classList.remove('drafting');
+}
+function lockInDraft() {
+  if (!draft || !draftMoved()) return;
+  if (!draftStillFits()) { endDraft(); renderAll(); showToast('Draft was out of date, so it was discarded'); return; }
+  const days = draftDays();
+  endDraft();
+  Object.assign(state, days);
+  renderAll(); // saves on this phone now and syncs
+  fetchAllDrives();
+  goToToday();
+  showToast(navigator.onLine ? 'Locked in ✓' : 'Locked in ✓ Will sync when there is signal');
+}
+let discardTimer = null;
+function discardDraft() {
+  if (!draft) return;
+  const btn = document.getElementById('draft-discard');
+  if (draftMoved() && !btn.classList.contains('confirm')) {
+    btn.classList.add('confirm');
+    btn.textContent = 'Sure?';
+    clearTimeout(discardTimer);
+    discardTimer = setTimeout(() => { if (draft) renderDraftBar(); }, 3000);
+    return;
+  }
+  const moved = draftMoved();
+  endDraft();
+  renderAll();
+  goToToday();
+  if (moved) showToast('Draft discarded, plan unchanged');
+}
+// The real plan changed under the draft (partner's edit): keep the same moves, on top of the new plan
+function rebaseDraft() {
+  draft.live = draftParts(state);
+  if (!draftStillFits()) { endDraft(); return; }
+  readLiveDays();
+  showDraft();
+}
+// Pick the draft up again if the phone closed the app part-way
+function restoreDraft() {
+  let saved = null;
+  try { saved = JSON.parse(lsGet(LS_DRAFT_KEY)); } catch(e) {}
+  if (!saved || saved.code !== sync.code || !Array.isArray(saved.order)) return;
+  draft = { live: draftParts(state), order: saved.order, pins: saved.pins || {}, startDate: saved.startDate };
+  if (!draftStillFits()) { endDraft(); return; }
+  readLiveDays();
+  const changed = saved.seen !== planText(draft.live);
+  showDraft();
+  document.body.classList.add('drafting');
+  renderAll();
+  if (changed && draftMoved()) showToast('The plan changed. Check your draft');
+}
+
+// ── MOVING ──
+// Days in draft order, with multi-day tracks as one block
+function draftUnits() {
+  const { order, info, pins } = draft, today = getTodayIdx(), units = [];
+  order.forEach((from, p) => {
+    const u = units[units.length - 1], prev = order[p - 1];
+    if (u && from === prev + 1 && info[prev].joinsNext) { u.len++; u.days.push(from); }
+    else units.push({ start: p, len: 1, days: [from] });
+  });
+  for (const u of units) {
+    const own = u.days.find(d => pins[d] !== undefined);
+    u.booked = u.days.some(d => info[d].booked);
+    u.pinned = own !== undefined ? pins[own] : u.booked;
+    u.past = u.start < today;
+  }
+  return units;
+}
+// Every place a block can go: start date -> the whole new order.
+// Locked and past days keep their dates; everything else closes up around them.
+function draftMoves(unit) {
+  const units = draftUnits(), n = draft.order.length;
+  const me = units.find(u => u.start === unit.start);
+  const free = units.filter(u => !u.pinned && !u.past);
+  const slots = free.flatMap(u => u.days.map((_, i) => u.start + i));
+  const moves = new Map();
+  const others = free.filter(u => u !== me);
+  // First keep everything in sequence. Where a lock would split a track that way, let the days after it fill the gap.
+  for (const fillGaps of [false, true]) for (let k = 0; k <= others.length; k++) {
+    const order = [...draft.order], queue = [...others.slice(0, k), me, ...others.slice(k)];
+    let s = 0, start = -1;
+    while (queue.length) {
+      const at = queue.findIndex(u => slots[s + u.len - 1] === slots[s] + u.len - 1);
+      if (at < 0 || (at > 0 && !fillGaps)) break;
+      const [u] = queue.splice(at, 1);
+      if (u === me) start = slots[s];
+      u.days.forEach((d, i) => { order[slots[s + i]] = d; });
+      s += u.len;
+    }
+    if (!queue.length && !moves.has(start)) moves.set(start, order);
+  }
+  // Anywhere still out of reach: trade places with the same number of days instead
+  for (let p = 0; p + me.len <= n; p++) {
+    if (moves.has(p) || Math.abs(p - me.start) < me.len) continue;
+    const there = free.filter(u => u.start < p + me.len && u.start + u.len > p);
+    if (there.some(u => u.start < p || u.start + u.len > p + me.len) || there.reduce((t, u) => t + u.len, 0) !== me.len) continue;
+    const order = [...draft.order];
+    for (let i = 0; i < me.len; i++) [order[p + i], order[me.start + i]] = [order[me.start + i], order[p + i]];
+    moves.set(p, order);
+  }
+  return moves;
+}
+function moveUnit(unit, start, order) {
+  const top = () => document.querySelector(`.draft-unit[data-first="${unit.days[0]}"]`)?.getBoundingClientRect().top;
+  const before = top();
+  draft.order = order;
+  showDraft();
+  renderAll();
+  // Keep the moved day under the finger, so the arrow can be tapped again
+  const after = top();
+  if (before !== undefined && after !== undefined) draftScroller().scrollTop += after - before;
+}
+function draftScroller() {
+  let el = document.getElementById('days-container');
+  while ((el = el.parentElement)) {
+    if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+  }
+  return document.scrollingElement;
+}
+
+// ── DRAWING ──
+function renderDraftBar(newWarns, travel) {
+  const moved = draftMoved();
+  if (newWarns !== undefined) {
+    const bits = [];
+    if (Math.abs(travel) >= 0.25) bits.push(`${travel > 0 ? '+' : '−'}${Math.abs(travel).toFixed(1)}h driving`);
+    if (newWarns) bits.push(`${newWarns} new warning${newWarns > 1 ? 's' : ''}`);
+    document.getElementById('draft-bar-info').innerHTML = moved
+      ? `<strong>Draft · ${moved} day${moved > 1 ? 's' : ''} changed</strong>${bits.join(' · ') || 'Not in the shared plan yet'}`
+      : '<strong>Draft</strong>Nothing moved yet';
+  }
+  const btn = document.getElementById('draft-discard');
+  btn.classList.remove('confirm');
+  btn.textContent = moved ? 'Discard' : 'Close';
+  document.getElementById('draft-lock').disabled = !moved;
+}
+function renderDraft() {
+  const container = document.getElementById('days-container');
+  const today = getTodayIdx(), units = draftUnits();
+  let newWarns = 0, travel = 0;
+  DAYS.forEach((_, i) => { travel += getTransitDrive(i) + getEveningDrive(i) - draft.info[i].travel; });
+
+  let html = `<div class="draft-help">Drag ⠿ or tap ▲ ▼ to slide a day. Its activities and campsite go with it, and the days between shift along. 🔒 days are booked and stay put; tap a date to lock or unlock it.</div>`;
+  for (const u of units) {
+    if (u.past) continue;
+    const moved = u.days.some((d, i) => d !== u.start + i);
+    const moves = u.pinned ? null : [...draftMoves(u).keys()];
+    const lines = u.days.map((from, k) => {
+      const p = u.start + k, info = draft.info[from], acts = getDayActs(`day-${p}`);
+      const hol = getHoliday(DAYS[p].date), camp = getDayCamp(p)?.name || '';
+      const notes = [];
+      if (from !== p && info.booked) notes.push(['warn', `📌 Booked for ${dayDate(from)}: change the booking too`]);
+      if (camp) notes.push(camp !== info.camp ? ['warn', `⛺ ${camp}${info.camp ? ` (was ${info.camp})` : ''}`] : ['', `⛺ ${camp}`]);
+      for (const w of getDayWarnings(p)) if (w.type === 'warn' && !info.warns.has(warnKey(w.msg))) { newWarns++; notes.push(['warn', `⚠ ${w.msg}`]); }
+      return `<div class="draft-day" id="card-day-${p}">
+        <div class="day-label">${p === today ? '<span class="today-lbl">Today</span> · ' : ''}${dayDate(p)}${hol ? ` · <span class="hol-lbl">${hol.short}</span>` : ''}${from !== p ? ` · <span class="draft-was">was ${dayDate(from)}</span>` : ''}</div>
+        <div class="draft-name${acts.length ? '' : ' empty'}">${acts.map(a => a.name).join(' + ') || 'Empty day'}</div>
+        ${notes.map(([cls, text]) => `<div class="draft-note ${cls}">${text}</div>`).join('')}
+      </div>`;
+    }).join('');
+    const label = dayDate(u.start);
+    html += `<div class="draft-unit${moved ? ' moved' : ''}${u.pinned ? ' pinned' : ''}" data-start="${u.start}" data-first="${u.days[0]}">
+      <button class="draft-pin" aria-pressed="${!!u.pinned}" aria-label="${u.pinned ? 'Unlock' : 'Lock'} ${label}">${DAYS[u.start].dayNum}<span>${u.pinned ? '🔒' : '🔓'}</span></button>
+      <div class="draft-days">${lines}</div>
+      ${u.pinned ? '' : `<div class="draft-move">
+        <button data-dir="-1" aria-label="Move ${label} earlier"${moves.some(s => s < u.start) ? '' : ' disabled'}>▲</button>
+        <button data-dir="1" aria-label="Move ${label} later"${moves.some(s => s > u.start) ? '' : ' disabled'}>▼</button>
+        <button class="draft-grip" tabindex="-1" aria-hidden="true">⠿</button>
+      </div>`}
+    </div>`;
+  }
+  container.innerHTML = html;
+  renderDraftBar(newWarns, travel);
+
+  container.querySelectorAll('.draft-unit').forEach(el => {
+    const unit = units.find(u => u.start === +el.dataset.start);
+    el.querySelector('.draft-pin').addEventListener('click', () => {
+      for (const d of unit.days) draft.pins[d] = !unit.pinned;
+      showDraft();
+      renderDays();
+    });
+    el.querySelectorAll('[data-dir]').forEach(btn => btn.addEventListener('click', () => {
+      const dir = +btn.dataset.dir, moves = draftMoves(unit);
+      const start = [...moves.keys()].filter(s => (s - unit.start) * dir > 0).sort((a, b) => (a - b) * dir)[0];
+      if (start !== undefined) moveUnit(unit, start, moves.get(start));
+    }));
+    const grip = el.querySelector('.draft-grip');
+    if (grip) grip.addEventListener('pointerdown', e => dragUnit(e, el, grip, unit));
+  });
+}
+
+// Drag by the handle. The list is only redrawn on letting go, so the touch isn't lost.
+function dragUnit(e, el, grip, unit) {
+  if (e.button > 0 || draft.dragging) return;
+  e.preventDefault();
+  const scroller = draftScroller(), moves = draftMoves(unit);
+  const rows = [...document.querySelectorAll('.draft-unit')];
+  const fromY = e.clientY, fromScroll = scroller.scrollTop;
+  let y = fromY, target = unit.start, frame = 0;
+  draft.dragging = true;
+  grip.setPointerCapture(e.pointerId);
+  el.classList.add('dragging');
+
+  const step = () => {
+    // Scroll when held near the top or bottom of the screen
+    const top = document.querySelector('.header').getBoundingClientRect().bottom + 50;
+    const bottom = document.getElementById('draft-bar').getBoundingClientRect().top - 50;
+    if (y < top) scroller.scrollTop -= Math.min(14, (top - y) / 5);
+    else if (y > bottom) scroller.scrollTop += Math.min(14, (y - bottom) / 5);
+    el.style.transform = `translateY(${y - fromY + scroller.scrollTop - fromScroll}px)`;
+    // The date under the finger, then the nearest one this day can go to
+    let over = unit.start, best = Infinity;
+    for (const row of rows) {
+      if (row === el) continue;
+      const r = row.getBoundingClientRect(), dist = Math.max(r.top - y, y - r.bottom, 0);
+      if (dist < best) { best = dist; over = +row.dataset.start; }
+    }
+    const own = el.getBoundingClientRect(), home = own.top - (y - fromY + scroller.scrollTop - fromScroll);
+    if (y >= home && y <= home + own.height) over = unit.start;
+    target = [...moves.keys()].reduce((a, b) => Math.abs(b - over) < Math.abs(a - over) ? b : a, unit.start);
+    rows.forEach(row => {
+      const s = +row.dataset.start, len = row.querySelectorAll('.draft-day').length;
+      row.classList.toggle('landing', row !== el && target !== unit.start && target >= s && target < s + len);
+    });
+    frame = requestAnimationFrame(step);
+  };
+  const move = ev => { if (ev.pointerId === e.pointerId) y = ev.clientY; };
+  const finish = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    cancelAnimationFrame(frame);
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', finish);
+    grip.removeEventListener('pointercancel', finish);
+    if (!draft) return;
+    draft.dragging = false;
+    if (ev.type === 'pointerup' && target !== unit.start) {
+      draft.order = moves.get(target);
+      showDraft();
+    }
+    renderAll();
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', finish);
+  grip.addEventListener('pointercancel', finish);
+  frame = requestAnimationFrame(step);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -4368,6 +4779,7 @@ async function joinPlan() {
     lsSet(LS_CODE_KEY, raw);
 
     // Load their state
+    if (draft) endDraft(); // it was for the plan being left
     sync.base = clonePlan(row.state);
     replacePlan(row.state);
     savePlanLocally();
@@ -4383,6 +4795,7 @@ async function joinPlan() {
 }
 
 function disconnectPlan() {
+  if (draft) { endDraft(); renderAll(); }
   sync.code = null;
   sync.base = null;
   stopPolling();
@@ -4476,7 +4889,7 @@ async function syncNow() {
         const firstLoad = !sync.loaded;
         replacePlan(merged);
         if (firstLoad) goToToday();
-        else showToast('Partner updated the plan ✓');
+        else showToast(draft ? 'Partner changed the plan. Check your draft' : 'Partner updated the plan ✓');
       }
       sync.loaded = true;
 
@@ -4522,11 +4935,12 @@ function stopPolling() {
 
 // Serialise only what we need
 function getSerializableState() {
+  const days = draft ? draft.live : state; // a draft stays off the shared plan until it is locked in
   return {
     tripConfig,
-    scheduled: state.scheduled,
-    driveEve: state.driveEve,
-    selectedCamp: state.selectedCamp,
+    scheduled: days.scheduled,
+    driveEve: days.driveEve,
+    selectedCamp: days.selectedCamp,
     customActivities: state.customActivities,
     userNotes: state.userNotes,
     booked: state.booked,
@@ -4729,6 +5143,7 @@ function replacePlan(plan) {
   state.customActivities = p.customActivities || [];
   state.userNotes = p.userNotes || {};
   state.booked = p.booked || {};
+  if (draft) rebaseDraft();
   updateTripTitle();
   updateTodayButton();
   renderAll();
@@ -4821,6 +5236,7 @@ function reopenPlan() {
     sync.base = local.base || untouched;
     sync.loaded = true;
     replacePlan(local.plan);
+    restoreDraft();
   } else {
     sync.base = untouched;
   }
