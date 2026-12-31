@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js && node test-wait.js && node test-state.js && node test-restore.js"
+    "test": "node test.js && node test-wait.js && node test-state.js && node test-restore.js && node test-move.js"
   },
   "dependencies": {
     "@garmin/fitsdk": "^21.158.0",

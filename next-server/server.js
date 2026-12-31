@@ -196,16 +196,47 @@ async function getTrack(id) {
 // Each change is one entry with the time it was made. The newest entry for a key wins,
 // so two phones can change different things while offline and nothing is lost.
 let pool = null, ready = null;
+const sslFor = url => (/sslmode=require|\.render\.com|\.neon\.tech/.test(url) ? { rejectUnauthorized: false } : undefined);
+const SCHEMA = `create sequence if not exists entries_seq;
+  create table if not exists entries (k text primary key, v jsonb, t bigint not null, by text, seq bigint not null);
+  create table if not exists kv (name text primary key, v jsonb);
+  create index if not exists entries_seq_idx on entries (seq);`;
+// The lasting database is NEON_DATABASE_URL when it is set; otherwise the first one (DATABASE_URL).
+// The first time the lasting one is used and found empty, everything is copied across from the first,
+// keeping each entry's number, so phones carry on exactly where they were. The first is only read.
+async function copyAcross(to, fromUrl) {
+  const n = Number((await to.query('select count(*) as n from entries')).rows[0].n);
+  if (n > 0) return;
+  const from = new pg.Pool({ connectionString: fromUrl, max: 1, ssl: sslFor(fromUrl) });
+  try {
+    const has = (await from.query(`select to_regclass('entries') as t`)).rows[0].t;
+    if (!has) return;
+    const c = await to.connect();
+    try {
+      await c.query('begin');
+      let last = 0, copied = 0;
+      for (;;) {
+        const { rows } = await from.query('select k, v, t, by, seq from entries where seq > $1 order by seq limit 50', [last]);
+        if (!rows.length) break;
+        for (const r of rows) await c.query('insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, $5) on conflict (k) do nothing', [r.k, JSON.stringify(r.v), r.t, r.by, r.seq]);
+        last = Number(rows[rows.length - 1].seq); copied += rows.length;
+      }
+      const kv = await from.query(`select name, v from kv`).catch(() => ({ rows: [] }));
+      for (const r of kv.rows) await c.query('insert into kv (name, v) values ($1, $2) on conflict (name) do nothing', [r.name, JSON.stringify(r.v)]);
+      const top = Math.max(last, Number((await from.query(`select last_value from entries_seq`)).rows[0].last_value));
+      await c.query(`select setval('entries_seq', $1)`, [Math.max(top, 1)]);
+      await c.query('commit');
+      console.log('database: copied', copied, 'entries to the lasting database');
+    } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+  } finally { await from.end().catch(() => {}); }
+}
 function db() {
-  const url = process.env.DATABASE_URL;
+  const first = process.env.DATABASE_URL, lasting = process.env.NEON_DATABASE_URL, url = (lasting || first || '').trim();
   if (!url) throw problem(503, 'no_db', 'The database has not been connected to the server yet.');
   if (!pool) {
-    pool = new pg.Pool({ connectionString: url, max: 3, ssl: /sslmode=require|\.render\.com/.test(url) ? { rejectUnauthorized: false } : undefined });
-    ready = pool.query(`create sequence if not exists entries_seq;
-      create table if not exists entries (k text primary key, v jsonb, t bigint not null, by text, seq bigint not null);
-      create table if not exists kv (name text primary key, v jsonb);
-      create index if not exists entries_seq_idx on entries (seq);`);
-    ready.catch(() => { pool = null; });
+    const p = pool = new pg.Pool({ connectionString: url, max: 3, ssl: sslFor(url) });
+    ready = p.query(SCHEMA).then(() => (lasting && first && lasting.trim() !== first.trim() ? copyAcross(p, first) : null));
+    ready.catch(e => { console.log('database: could not be opened:', e.code || e.name); pool = null; });
   }
   return ready.then(() => pool);
 }
@@ -280,7 +311,7 @@ export const server = http.createServer(async (req, res) => {
       return send(200, out);
     }
     if (req.method === 'POST') return send(404, { error: 'not_found' });
-    if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, database: !!process.env.DATABASE_URL, person: PERSON });
+    if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, database: !!(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL), lasting: !!process.env.NEON_DATABASE_URL, person: PERSON });
     if (url.pathname === '/workouts') {
       const from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (!isDate(from) || !isDate(to)) return send(400, { error: 'dates' });
@@ -297,6 +328,7 @@ export const server = http.createServer(async (req, res) => {
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   server.listen(PORT, () => console.log('listening on ' + PORT));
+  if (process.env.NEON_DATABASE_URL) db().then(() => console.log('database: the lasting database is in use'), () => {});
   // One quiet try at start: if there is a key, no saved sign-in and no wait, ask Garmin once and
   // read one activity, so the log shows whether the key works without anyone tapping.
   if (process.env.GARMIN_API_KEY) (async () => {

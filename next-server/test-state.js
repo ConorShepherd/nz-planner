@@ -4,6 +4,7 @@ import assert from 'node:assert';
 if (!process.env.TEST_DATABASE_URL) { console.log('skipped: set TEST_DATABASE_URL'); process.exit(0); }
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.SYNC_TOKEN_HASH = crypto.createHash('sha256').update('tok').digest('hex');
+{ const pg = (await import('pg')).default; const c = new pg.Client(process.env.TEST_DATABASE_URL); await c.connect(); await c.query('drop table if exists entries; drop sequence if exists entries_seq'); await c.end(); }
 const { server } = await import('./server.js');
 await new Promise(r => server.listen(0, r));
 const base = 'http://127.0.0.1:' + server.address().port;

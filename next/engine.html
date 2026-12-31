@@ -3491,12 +3491,13 @@ function getDayFootKm(dayIdx) {
 // One rule for how big a day is: 0 green, 1 amber, 2 red. The day's bar, the strip of dashes
 // at the top and the hard-day counts all use it. Hours are driving plus activity.
 const DAY_LIMITS = [
-  { hrs:10, gain:800,  km:20 },  // over any of these: amber
-  { hrs:13, gain:1400, km:30 },  // over any of these: red
+  { hrs:10, gain:800,  km:20, paddle:4 },  // over any of these: amber
+  { hrs:13, gain:1400, km:30, paddle:7 },  // over any of these: red
 ];
 function getDayLevel(dayIdx) {
   const hrs=getTotalHrs(dayIdx), gain=getDayGain(dayIdx), km=getDayFootKm(dayIdx);
-  const over = l => hrs>l.hrs || gain>l.gain || km>l.km;
+  const paddle=getDayActs(`day-${dayIdx}`).reduce((s,a)=>s+((a.types||[]).includes('paddle')?(a.actHrs||0):0),0);
+  const over = l => hrs>l.hrs || gain>l.gain || km>l.km || paddle>l.paddle;
   return over(DAY_LIMITS[1]) ? 2 : over(DAY_LIMITS[0]) ? 1 : 0;
 }
 
