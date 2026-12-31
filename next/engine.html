@@ -2998,7 +2998,7 @@ const NI_ACTIVITIES = [
   { id:'ni-mangawhai', coords:[-36.0814,174.5981], name:'Mangawhai Cliffs Walkway', zone:'Whangarei', baseZone:'Whangarei', types:['hike','run','scenic'], dist:5, gain:250, actHrs:1.75, driveFromBase:1, notes:'One of the best short coastal walks in the north: 3 km clifftop walkway, back 4.8 km along the beach. The beach return is low/mid tide ONLY — DOC says start 2–3h before low tide. DOC 2–3h return. Best as a stop on the Auckland → Whangārei drive (~1h20 from Auckland).', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/waipu-area/things-to-do/mangawhai-cliffs-walkway/', isNew:false },
   { id:'ni-waipu-caves', coords:[-35.9342,174.3482], name:'Waipū Caves — Free Glowworm Cave', zone:'Whangarei', baseZone:'Whangarei', types:['scenic','wildlife'], dist:1, gain:30, actHrs:1.5, driveFromBase:0.6, notes:'Unlit, undeveloped cave with a big glowworm ceiling. Wade a shallow stream; bring a good headtorch and shoes you can get wet, then lights off to see the glowworms. Skip after heavy rain. Free. Just off SH1 south of Whangārei — pairs with Mangawhai.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/waipu-area/things-to-do/waipu-caves-track/', isNew:false },
   { id:'ni-bream-head', coords:[-35.8481,174.5349], name:'Te Whara / Bream Head Summit', zone:'Whangarei', baseZone:'Whangarei', types:['hike','run'], dist:8, gain:480, actHrs:3, driveFromBase:0.6, notes:'Volcanic pinnacles above Whangārei Heads with views to the Hen & Chickens and Poor Knights. Climb from Urquharts Bay to the summit ridge and back (roughly 4h return at DOC pace, steep and rooty). Mt Manaia nearby (short, all steps) is sacred to local hapū — tread respectfully. Swim at Ocean Beach after.', hard:false, rec:false, link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/northland/places/whangarei-heads-area/bream-head-scenic-reserve/', isNew:false },
-  { id:'ni-poor-knights', coords:[-35.6092,174.5262], name:'Poor Knights Islands — Snorkel/Kayak Day Boat', zone:'Whangarei', baseZone:'Whangarei', types:['wildlife','paddle'], dist:0, gain:0, actHrs:6, driveFromBase:0.5, notes:'Subtropical marine reserve rated among the world’s great dive sites. Dive! Tutukaka’s “Perfect Day” boat: snorkel, kayak or SUP through arches and into Rikoriko, one of the largest sea caves anywhere. ~1h each way by boat from Tutukaka (30 min from Whangārei). Sells out in Dec–Jan and runs only in OK seas — book early in your Northland window so there’s a backup day.', hard:false, rec:false, book:true, bookNote:'Dive! Tutukaka “Perfect Day”', link:'https://diving.co.nz/poor-knights-islands/perfect-day-ocean-cruise', isNew:false },
+  { id:'ni-poor-knights', coords:[-35.6092,174.5262], name:'Poor Knights Islands — Snorkel/Kayak Day Boat', zone:'Whangarei', baseZone:'Whangarei', types:['wildlife','paddle'], dist:0, gain:0, actHrs:6, paddleHrs:0, driveFromBase:0.5, notes:'Subtropical marine reserve rated among the world’s great dive sites. Dive! Tutukaka’s “Perfect Day” boat: snorkel, kayak or SUP through arches and into Rikoriko, one of the largest sea caves anywhere. ~1h each way by boat from Tutukaka (30 min from Whangārei). Sells out in Dec–Jan and runs only in OK seas — book early in your Northland window so there’s a backup day.', hard:false, rec:false, book:true, bookNote:'Dive! Tutukaka “Perfect Day”', link:'https://diving.co.nz/poor-knights-islands/perfect-day-ocean-cruise', isNew:false },
   { id:'ni-abbey-caves', coords:[-35.7081,174.3542], name:'Abbey Caves + Whangārei Falls', zone:'Whangarei', baseZone:'Whangarei', types:['scenic','hike'], dist:3, gain:60, actHrs:2.5, driveFromBase:0.15, notes:'Three free, unlit limestone caves on the edge of town with glowworms and wading — proper adventure caving: headtorch, old shoes, and avoid after heavy rain. Then Whangārei Falls (26m), 10 min from town, with a short loop to the base.', hard:false, rec:false, isNew:false },
 
   // ── NORTHLAND: BAY OF ISLANDS ──────────────────────────
@@ -3494,9 +3494,13 @@ const DAY_LIMITS = [
   { hrs:10, gain:800,  km:20, paddle:4 },  // over any of these: amber
   { hrs:13, gain:1400, km:30, paddle:7 },  // over any of these: red
 ];
+// Hours of paddling in a day. An activity tagged paddle counts all its hours, unless it sets
+// paddleHrs: a boat day where the kayak is one option among several sets it to 0.
+function getDayPaddleHrs(dayIdx) {
+  return getDayActs(`day-${dayIdx}`).reduce((s,a)=>s+((a.types||[]).includes('paddle')?(a.paddleHrs??a.actHrs??0):0),0);
+}
 function getDayLevel(dayIdx) {
-  const hrs=getTotalHrs(dayIdx), gain=getDayGain(dayIdx), km=getDayFootKm(dayIdx);
-  const paddle=getDayActs(`day-${dayIdx}`).reduce((s,a)=>s+((a.types||[]).includes('paddle')?(a.actHrs||0):0),0);
+  const hrs=getTotalHrs(dayIdx), gain=getDayGain(dayIdx), km=getDayFootKm(dayIdx), paddle=getDayPaddleHrs(dayIdx);
   const over = l => hrs>l.hrs || gain>l.gain || km>l.km || paddle>l.paddle;
   return over(DAY_LIMITS[1]) ? 2 : over(DAY_LIMITS[0]) ? 1 : 0;
 }
@@ -3551,10 +3555,10 @@ function getDayWarnings(dayIdx) {
   // Day overloaded
   if(total>13) warns.push({type:'warn',msg:`Day very overloaded: ~${total.toFixed(1)}h total (drive + activity)`});
   else if(total>10) warns.push({type:'warn',msg:`Long day: ~${total.toFixed(1)}h total committed`});
-  // Red for the walking itself, not the hours: say why
-  const footKm=getDayFootKm(dayIdx), red=DAY_LIMITS[1];
-  if(total<=red.hrs && (gain>red.gain || footKm>red.km)){
-    const why=[footKm>red.km?`${footKm} km on foot`:'', gain>red.gain?`${gain.toLocaleString('en-NZ')} m of climb`:''].filter(Boolean).join(' and ');
+  // Red for the walking or paddling itself, not the hours: say why
+  const footKm=getDayFootKm(dayIdx), paddleHrs=getDayPaddleHrs(dayIdx), red=DAY_LIMITS[1];
+  if(total<=red.hrs && (gain>red.gain || footKm>red.km || paddleHrs>red.paddle)){
+    const why=[footKm>red.km?`${footKm} km on foot`:'', gain>red.gain?`${gain.toLocaleString('en-NZ')} m of climb`:'', paddleHrs>red.paddle?`${paddleHrs} h of paddling`:''].filter(Boolean).join(' and ');
     warns.push({type:'info',msg:`Very big day: ${why}`});
   }
 
