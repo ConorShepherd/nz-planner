@@ -350,7 +350,7 @@
   const zonesNow = () => (DER ? DER.map(d => ({ zone: d.zone, camp: d.camp ? d.camp.name : '' })) : null);
   function toast(msg, ms) { // a short line that says what just happened, then goes
     const old = document.getElementById('toast'); if (old) old.remove();
-    const t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+    const t = document.createElement('div'); t.id = 'toast'; t.dataset.at = tab + '|' + shown; t.setAttribute('role', 'status'); t.textContent = msg;
     t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:84px;z-index:50;padding:12px 14px;border-radius:12px;background:var(--ink);color:var(--ground);font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)';
     document.body.appendChild(t); setTimeout(() => { if (t.parentNode) t.remove(); }, ms || 7000);
   }
@@ -384,7 +384,7 @@
   }
   const actLine = a => [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ');
   // The planner's own search: every place, by region, with its filters, tags and notes
-  let efilter = 'all', eisland = 'all', esort = 'near';
+  let efilter = 'all', eisland = 'all', esort = 'near', efOpen = false;
   const FILTERS = [['all', 'All'], ['hike', 'Hike'], ['climb', 'Climb'], ['paddle', 'Paddle'], ['run', 'Run'], ['bike', 'Bike'], ['wildlife', 'Wildlife'], ['easy', 'Easy days'], ['book', 'Book ahead'], ['lotr', 'LOTR']];
   const zrank = z => { const i = ZONES.order.indexOf(z); return i < 0 ? 999 : i; };
   function passes(a) {
@@ -395,7 +395,7 @@
   function plannedOn() { const m = {}; for (let i = 0; i < N; i++) day(i).acts.forEach(a => { (m[a.id] = m[a.id] || []).push(i); }); return m; }
   function actRow(a, far, on, here) {
     const tags = (a.types || []).concat(a.hard ? ['hard'] : [], a.book ? ['book'] : [], a.lotr ? ['LOTR'] : [], a.md ? ['day ' + a.md[0] + ' of ' + a.md[1]] : [], a.custom ? ['mine'] : []);
-    const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? '~' + hm(a.hrs) : '', a.local ? '+' + hm(a.local) + ' local drive' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
+    const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? '~' + hm(a.hrs) : '', a.local ? 'plus ' + hm(a.local) + ' of driving to get there' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
     const where = on && on.length ? on.map(i => dlabel(TRIP.days[i].date)).join(', ') : '';
     const more = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : '',
       `<label class="small" for="un-${esc(a.id)}">Your own note</label><textarea id="un-${esc(a.id)}" data-unote="${esc(a.id)}" rows="2" placeholder="Add your own notes…">${esc(a.my || '')}</textarea>`,
@@ -404,7 +404,7 @@
     return `<li class="pick"><div class="grow"><b>${esc(a.name)}</b>
       <div class="tags">${tags.map(t => `<span class="tag${t === 'hard' || t === 'book' ? ' hot' : ''}">${esc(t)}</span>`).join('')}</div>
       <div class="small">${esc(stats)}</div>${where ? `<div class="small"><b>✓ Already planned:</b> ${esc(where)}</div>` : ''}
-      <details${a.my ? ' open' : ''}><summary>Notes and booking</summary>${more}</details></div>
+      <details><summary>${a.my ? 'Your note, and more' : 'Notes and booking'}</summary>${more}</details></div>
       ${here ? `<span class="pill plain">On this day</span>` : `<button class="btn-small" data-eadd="${esc(a.id)}" aria-label="Add ${esc(a.name)}">Add</button>`}</li>`;
   }
   function addResults(d) {
@@ -429,7 +429,11 @@
   }
   function addControls() {
     const seg = (name, val, opts) => `<div class="chips" role="group" aria-label="${name}">` + opts.map(o => `<button class="chip" data-${name}="${o[0]}" aria-pressed="${val === o[0]}">${esc(o[1])}</button>`).join('') + `</div>`;
-    return seg('efilter', efilter, FILTERS) + seg('eisland', eisland, [['all', 'Both islands'], ['N', 'North'], ['S', 'South']]) + seg('esort', esort, [['near', 'Nearest to this day'], ['zone', 'By region']]);
+    const isl = [['all', 'Both islands'], ['N', 'North'], ['S', 'South']], srt = [['near', 'Nearest to this day'], ['zone', 'By region']];
+    const lab = (opts, v) => (opts.find(o => o[0] === v) || ['', ''])[1];
+    const sum = [efilter !== 'all' ? lab(FILTERS, efilter) : '', eisland !== 'all' ? lab(isl, eisland) + ' Island' : '', lab(srt, esort).toLowerCase()].filter(Boolean).join(' · ');
+    return `<div class="row wrap" style="gap:8px"><button id="efbtn" class="btn-small" aria-expanded="${efOpen}">${efOpen ? 'Hide filters' : 'Filters'}</button><span class="small">${esc(sum)}</span></div>` +
+      (efOpen ? seg('efilter', efilter, FILTERS) + seg('eisland', eisland, isl) + seg('esort', esort, srt) : '');
   }
   function renderEdit(d) {
     let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span><span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
@@ -450,7 +454,7 @@
           ${i === d.campIdx ? `<span class="pill">Tonight</span>` : `<button class="btn-small" data-ecamp="${i}" aria-label="Sleep at ${esc(c.name)}">Choose</button>`}</li>`).join('') + `</ul>`;
     }
     const nextHas = shown < N - 1 && day(shown + 1).acts.length > 0;
-    if (d.acts.length && nextHas) h += `<button class="btn-small" data-eeve="1" aria-pressed="${!!d.eve}">${d.eve ? '✓ Driving on this evening to tomorrow’s area' : 'Drive on this evening to tomorrow’s area'}</button>`;
+    if (d.acts.length && nextHas) h += `<button class="btn-small" data-eeve="1" aria-pressed="${!!day(shown + 1).eve}">${day(shown + 1).eve ? '✓ Driving on this evening to tomorrow’s area' : 'Drive on this evening to tomorrow’s area'}</button>`;
     h += `</div>`;
     if (edited(d.src)) h += `<button id="erevert" class="btn-small">Undo the changes to this day</button>`;
     h += `<p class="note">Changes are saved on this phone and shared with the other one.</p>`;
@@ -844,6 +848,11 @@
       svg += `<circle cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${(isT || sel ? 2.2 : 1.3) * u}" fill="${isT ? '#D9621E' : sel ? 'var(--accent)' : 'var(--card)'}" stroke="${isT ? '#FFFFFF' : 'var(--ink)'}" stroke-width="${0.4 * u}"/>
         <circle data-pick="${s}" cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${3.6 * u}" fill="transparent" style="cursor:pointer"/>`;
     }
+    if (zoom !== 'trip') { let lastC = '';
+      for (let s = range[0]; s <= range[1]; s++) { const c = nightPoint(day(s)); if (!c) continue;
+        const key = c[0].toFixed(2) + ',' + c[1].toFixed(2), dd = +day(s).date.slice(8);
+        if (key === lastC) continue; lastC = key; // two nights in one place: the first date is enough
+        svg += `<text x="${(X(c) + 2.6 * u).toFixed(3)}" y="${(Y(c) + 1.2 * u).toFixed(3)}" font-size="${(3.4 * u).toFixed(3)}" font-weight="700" fill="var(--ink)" stroke="var(--ground)" stroke-width="${(0.9 * u).toFixed(3)}" paint-order="stroke" style="pointer-events:none">${zoom === 'day' ? esc(short(day(s).camp ? day(s).camp.name : title(day(s))).slice(0, 26)) : dd}</text>`; } }
     const ps = picked == null ? todayIdx : picked, d = day(ps);
     let anyRoute = false;
     if (zoom !== 'trip') for (let s2 = range[0]; s2 <= range[1]; s2++) day(s2).acts.forEach(a => {
@@ -874,7 +883,7 @@
       ${showPlaces && canEdit() ? `<div class="chips" role="group" aria-label="Kind of place">` + FILTERS.map(o => `<button class="chip" data-mfilter="${o[0]}" aria-pressed="${efilter === o[0]}">${esc(o[1])}</button>`).join('') + `</div>
         <p class="small">${shownPlaces} places in view. Blue is not planned yet, green is already planned. Tap one, then add it to the day shown below. Zoom to This week or One day to spread them out.</p>` : ''}
       ${showPlaces && place && ACT[place] ? `<div class="card"><ul class="stops">${actRow(ACT[place], 9999, plannedOn()[place], false).replace('data-eadd=', 'data-madd=').replace('>Add</button>', `>Add to ${esc(dlabel(d.date))}</button>`)}</ul></div>` : ''}
-      <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span>${anyRoute ? `<span><i class="rte"></i>Route to follow</span>` : ''}</div>${anyRoute ? `<p class="note">${esc(ROUTE_CREDIT)}</p>` : ''}
+      <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span>${anyRoute ? `<span><i class="rte"></i>Route to follow</span>` : ''}</div><p class="small">Each dot is a night${zoom === 'week' ? ', with its date' : zoom === 'trip' ? '. Choose This week to see the dates' : ''}. Orange is today. Tap a dot to see that day.</p>${anyRoute ? `<p class="note">${esc(ROUTE_CREDIT)}</p>` : ''}
       <div class="card"><div class="row spread"><div class="grow"><span class="small">${esc(dlabel(d.date))}${ps === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b>
       <div class="small">${d.camp ? 'Night: ' + esc(d.camp.name) : ''}</div></div>
       <div class="row daynav"><button data-step="-1" aria-label="Previous day" ${ps ? '' : 'disabled'}>‹</button><button data-step="1" aria-label="Next day" ${ps < N - 1 ? '' : 'disabled'}>›</button></div></div>
@@ -1024,6 +1033,7 @@
   }
 
   let jmsg = {};
+  const jopen = {};
   function renderJournal() {
     let h = `<h1>Journal</h1><p class="small">What really happened, newest first.${canSync() ? ' Notes, photos and tracks are shared with the other phone.' : ' Notes, photos and tracks are kept on this phone only.'}</p>`;
     if (canSync() && !OWN) h += `<div class="card" id="gbox">${gBox()}</div>`;
@@ -1037,8 +1047,9 @@
       gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
       tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
       if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${phSrc(p)}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${p.id}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
-      h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>
-        <div class="row wrap"><span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span></div>
+      const hasNote = !!store.notes[d.date] || jopen[d.date];
+      if (hasNote) h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>`;
+      h += `<div class="row wrap">${hasNote ? '' : `<button class="btn-small" data-jnote="${d.date}" data-jn="${s}">Add a note</button>`}<span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span></div>
         ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
     }
     view.innerHTML = h;
@@ -1084,6 +1095,8 @@
   let tab = 'today';
   function render(keepScroll) {
     ready = true;
+    { const t0 = document.getElementById('toast'); if (t0 && t0.dataset.at !== tab + '|' + shown) t0.remove(); }
+    if (!OWN) try { localStorage.setItem('tripnext-home-name', (TRIP.name || 'Your own trip') + ' · ' + dlabel(TRIP.days[0].date) + ' to ' + dlabel(TRIP.days[N - 1].date)); } catch (e) {}
     const y = view.scrollTop;
     document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     TABS[tab]();
@@ -1115,6 +1128,8 @@
     if (b.id === 'eopen' || b.id === 'eopen2') { editing = true; equery = ''; render(false); }
     else if (b.id === 'edone') { editing = false; equery = ''; render(false); }
     else if (b.id === 'erevert') { const d = day(shown); keepBase(dk(d.src)); ['sched', 'camp', 'eve'].forEach(k => { if (store.ed[k][dk(d.src)] !== undefined) { delete store.ed[k][dk(d.src)]; touch(k + '|' + dk(d.src)); } }); save(); planChanged(true); }
+    else if (ds.jnote != null) { jopen[ds.jnote] = true; render(true); const el = document.getElementById('n' + ds.jn); if (el) el.focus(); }
+    else if (b.id === 'efbtn') { efOpen = !efOpen; document.getElementById('econtrols').innerHTML = addControls(); }
     else if (ds.efilter != null || ds.eisland != null || ds.esort != null) {
       if (ds.efilter != null) efilter = ds.efilter; if (ds.eisland != null) eisland = ds.eisland; if (ds.esort != null) esort = ds.esort;
       document.getElementById('econtrols').innerHTML = addControls(); document.getElementById('eresults').innerHTML = addResults(day(shown));
@@ -1123,7 +1138,7 @@
     else if (ds.erm != null) { const d = day(shown), ids = d.acts.map(a => a.id); ids.splice(+ds.erm, 1); setStops(d, ids); }
     else if (ds.eup != null || ds.edown != null) { const d = day(shown), ids = d.acts.map(a => a.id), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
     else if (ds.ecamp != null) { const d = day(shown); if (+ds.ecamp !== d.campIdx) setKey('camp', dk(d.src), +ds.ecamp); } // tapping the one already chosen changes nothing (it may be one kept from another region)
-    else if (ds.eeve != null) { const d = day(shown); setKey('eve', dk(d.src), !d.eve); }
+    else if (ds.eeve != null) { const t = day(shown + 1); setKey('eve', dk(t.src), !t.eve); } // the planner keeps this on the day being driven to
     else if (ds.wsize != null) { const mid = win.a + win.n / 2; win.n = +ds.wsize; win.a = Math.round(mid - win.n / 2); paintLoad(); }
     else if (ds.wmove != null) { win.a += +ds.wmove; paintLoad(); }
     else if (ds.wgrow != null) { win.n += +ds.wgrow; paintLoad(); }
@@ -1324,9 +1339,9 @@
         <button class="btn-main" type="submit">Create the trip</button><button type="button" id="sback">Back</button><p class="small" role="status" id="smsg"></p></form>`;
     } else {
       if (o.msg) h += `<p class="note" role="status">${esc0(o.msg)}</p>`;
-      if (home || list.length) h += `<div class="card"><h2>Trips on this phone</h2>${home ? `<button class="btn-main" data-sopen="">Your own trip</button>` : ''}${list.map(t => `<button class="${home ? 'btn-small' : 'btn-main'}" data-sopen="${esc0(t.id)}">${esc0(t.name)}</button>`).join('')}</div>`;
+      if (home || list.length) h += `<div class="card"><h2>Trips on this phone</h2>${home ? `<button class="btn-main" data-sopen="">${esc0(ls.get('tripnext-home-name') || 'Your own trip')}</button>` : ''}${list.map(t => `<button class="${home ? 'btn-small' : 'btn-main'}" data-sopen="${esc0(t.id)}">${esc0(t.name)}</button>`).join('')}</div>`;
       h += `<form id="sjoin" class="card"><h2>Join a trip</h2><p class="small">Type the trip's phrase, or open the invite link you were sent.</p>
-        <label class="small" for="j-phrase">Trip phrase</label><input id="j-phrase" style="${field}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc0(o.join || '')}" required>
+        <label class="small" for="j-phrase">Trip phrase: four words and a number</label><input id="j-phrase" style="${field}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="word word word word 123" value="${esc0(o.join || '')}" required>
         <label class="small" for="j-me">Your name</label><input id="j-me" style="${field}" maxlength="30" autocomplete="given-name" value="${esc0(o.me || '')}">
         <button class="btn-main" type="submit">Join</button><p class="small" role="status" id="smsg"></p></form>
         <div class="card"><h2>Start a new trip</h2><p class="small">Set the dates and where you start and finish, then build the days from the planner's list of walks, paddles and campsites. You get a phrase to share with whoever is coming.</p><button id="snewgo" class="btn-main">Start a new trip</button></div>`;
@@ -1387,7 +1402,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '32';
+  const APP_VERSION = '33';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
