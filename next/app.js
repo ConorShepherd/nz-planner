@@ -516,7 +516,7 @@
     // Tomorrow
     if (shown < N - 1) {
       const t = day(shown + 1), bits = [];
-      if (t.km || t.gain) bits.push(`${km(t.km)} and ${t.gain} m of climb, about ${hm(t.total - t.drive)} on foot`);
+      if (t.km || t.gain) bits.push(`${km(t.km)} and ${t.gain} m of climb, about ${hm(t.total - t.drive)} of activity`);
       if (t.ferry && t.drive > t.ferry) bits.push(`${hm(t.drive - t.ferry)} of driving and ${hm(t.ferry)} on the ferry`); else if (t.ferry) bits.push(`${hm(t.ferry)} on the ferry`); else if (t.drive) bits.push(`${hm(t.drive)} of driving`);
       const need = realActs(t).filter(a => a.book && !a.booked).map(a => short(a.name));
       const warn = t.level > 0 || need.length || t.hol;
@@ -530,14 +530,14 @@
       h += `<div class="card"><div class="small">Tonight</div><div class="row spread"><div class="grow"><b>${esc(d.camp.name)}</b>
         <div class="small">${esc(campKind(d.camp))}</div></div>
         ${d.camp.c && !d.camp.walkIn ? `<a class="btn btn-small" href="${esc(toHere(d.camp.c))}" target="_blank" rel="noopener">Directions</a>` : ''}</div>
-        ${d.camp.link ? `<a href="${esc(d.camp.link)}" target="_blank" rel="noopener" class="small">Campsite page</a>` : ''}</div>`;
+        ${d.camp.link ? `<a href="${esc(d.camp.link)}" target="_blank" rel="noopener" class="small">More about this place</a>` : ''}</div>`;
     }
     if (!canSave) h += `<p class="note">This browser is not letting the page save, so ticks and notes last only until you close it.</p>`;
     view.innerHTML = h;
     if (spot && !wx[d.date]) loadWx(d, spot);
   }
   function campKind(c) {
-    const t = { 'holiday-park': 'Holiday park', 'doc-standard': 'Basic campsite', 'doc-basic': 'Basic campsite', 'freedom': 'Freedom camping', 'lodging': 'Hotel or B&B', 'hut': 'Hut' }[c.type] || 'Campsite';
+    const t = { 'holiday-park': /holiday park|top 10/i.test(c.name) ? 'Holiday park' : 'Campsite', 'doc-standard': 'Basic campsite', 'doc-basic': 'Basic campsite', 'freedom': 'Freedom camping', 'lodging': 'Hotel or B&B', 'hut': 'Hut' }[c.type] || 'Campsite';
     return c.walkIn ? t + ' · reached on foot or by boat' : t;
   }
   function wxHtml(d, spot) {
@@ -1221,7 +1221,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '22';
+  const APP_VERSION = '23';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
