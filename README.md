@@ -157,8 +157,8 @@ All access goes through `lsGet` / `lsSet` / `lsDel`, which swallow storage error
 - Google documents three stops plus a destination on mobile, so longer days split into parts (`MAPS_STOPS`). A ferry splits the day too, with one link per Cook Strait company because their terminals differ
 - Custom activities have no map point, so they are named under the link as not on the route
 
-### Activity Catalogue — 230 activities across 49 zones
-- 133 North Island, 97 South Island (incl. the ferry item)
+### Activity Catalogue — 232 activities across 49 zones
+- 135 North Island, 97 South Island (incl. the ferry item)
 - See Activity Index below
 
 ### Campsite System
@@ -308,7 +308,7 @@ Mackenzie → Peel Forest → Lewis Pass → Hanmer → Kaikoura → Arthurs Pas
 
 ---
 
-## Activity Index (230 activities)
+## Activity Index (232 activities)
 
 Zone strings use ASCII — no macrons (`'Kaikoura'` not `'Kaikōura'`, `'Taupo'` not `'Taupō'`).
 ID prefixes: `ni-` = North Island (plus the ferry), `si-` = South Island NW additions (Oct 2026), unprefixed = March 2026 South Island catalogue.
@@ -316,10 +316,10 @@ Full details (coords, dist, gain, hours, notes, links) live in `ACTIVITIES`, `NI
 
 Markers: ¹ hard · ² book ahead · ³ LOTR
 
-### North Island (133)
+### North Island (135)
 | Zone | # | Activity IDs |
 |---|---|---|
-| Auckland | 12 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-hillary-north-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder` |
+| Auckland | 14 | `ni-rangitoto`², `ni-tiritiri`², `ni-piha`, `ni-hillary-north-piha`, `ni-karekare`, `ni-muriwai`, `ni-wainamu`, `ni-goat-island`, `ni-waiheke`, `ni-auckland-rest`, `ni-tapapakanga`, `ni-duder`, `ni-botanic-gardens`, `ni-ambury-birds` |
 | Whangarei | 5 | `ni-mangawhai`, `ni-waipu-caves`, `ni-bream-head`, `ni-poor-knights`², `ni-abbey-caves` |
 | Bay of Islands | 7 | `ni-cape-brett-1`¹², `ni-cape-brett-2`¹, `ni-urupukapuka`², `ni-waitangi`, `ni-boi-cruise`², `ni-kerikeri`, `ni-dukes-nose` |
 | Far North | 5 | `ni-cape-reinga`, `ni-herangi-hill`, `ni-maitai-headland`, `ni-rarawa-beach`, `ni-te-paki-dunes` |
