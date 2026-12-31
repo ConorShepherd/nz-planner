@@ -482,9 +482,9 @@
       h += `<div class="hero"><div class="eyebrow">${isCamp ? 'Tonight' : 'Next stop'} · ${stops.indexOf(next) + 1} of ${stops.length}</div>
         <div class="name">${esc(next.name)}</div>`;
       if (act && (act.dist || act.gain || act.hrs)) h += `<div class="stats">
-        <div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>
-        <div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>
-        <div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div></div>`;
+        ${act.dist ? `<div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>` : ''}
+        ${act.gain ? `<div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>` : ''}
+        ${act.hrs ? `<div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div>` : ''}</div>`;
       if (act && ROUTES[act.id]) h += `<a class="btn btn-light" data-route="${esc(ROUTES[act.id].file)}" href="routes/${esc(ROUTES[act.id].file)}" download="${esc(ROUTES[act.id].file)}">Route for your watch</a>`;
       const boats = d.ferry && act && /ferry/i.test(act.name) ? (d.links || []).filter(l => l.ferry) : [];
       if (boats.length) h += `<p class="small" style="color:inherit;opacity:.85">About ${hm(d.ferry)} on the ferry. Drive to the terminal of the one you are booked on.</p>`;
@@ -947,7 +947,7 @@
       const d = day(s), tr = store.tracks[d.date] || [], gw = (store.garmin.byDate[d.date] || []).slice().sort((a, b) => String(a.start || a.startUtc || '').localeCompare(String(b.start || b.startUtc || ''))), ph = store.photos[d.date] || [], done = doneSet(d);
       const th = things(d), nd = th.filter(x => done[x.name]).length;
       h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
-        ${th.length ? `<span class="pill plain">${nd} of ${th.length} ticked</span>` : ''}</div>
+        ${th.length && (nd || (s === todayIdx && inTrip)) ? `<span class="pill plain">${nd} of ${th.length} ticked</span>` : ''}</div>
         <div class="small">Planned: ${[d.km || d.footGain ? km(d.km) + ' on foot, ' + d.footGain + ' m climb' : '', rideText(d), d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
       gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
       tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
@@ -1292,7 +1292,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '26';
+  const APP_VERSION = '27';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
