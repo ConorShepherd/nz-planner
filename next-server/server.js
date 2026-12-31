@@ -193,7 +193,10 @@ export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', Vary: 'Origin' };
   if (ORIGIN && req.headers.origin === ORIGIN) { head['Access-Control-Allow-Origin'] = ORIGIN; head['Access-Control-Allow-Headers'] = 'Authorization, Content-Type'; head['Access-Control-Allow-Methods'] = 'GET, POST'; head['Access-Control-Max-Age'] = '600'; }
-  const send = (status, body) => { res.writeHead(status, head); res.end(JSON.stringify(body)); };
+  const send = (status, body) => {
+    if (url.pathname !== '/health' && url.pathname !== '/') console.log(req.method, url.pathname, status, body && body.error ? body.error : ''); // no values, no tokens
+    res.writeHead(status, head); res.end(JSON.stringify(body));
+  };
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204, head); return res.end(); }
     if (req.method !== 'GET' && req.method !== 'POST') return send(405, { error: 'method' });

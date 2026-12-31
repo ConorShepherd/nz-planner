@@ -341,13 +341,29 @@
   const SYNC_URL = 'https://trip-companion-sync-k7q2.onrender.com';
   let gstate = { busy: false, msg: '' };
   const canSync = () => !!window.TRIP_SYNC_TOKEN;
-  function api(path, ms, body) {
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms || 90000);
+  // The free server sleeps when idle. While it wakes (up to a minute) the browser reports a
+  // network error, so keep trying for a while before saying the server can't be reached.
+  function once(path, ms, body) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms || 30000);
     const opt = { headers: { Authorization: 'Bearer ' + window.TRIP_SYNC_TOKEN }, signal: ctl.signal };
     if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     return fetch(SYNC_URL + path, opt)
-      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error; throw e; } return j; }))
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error || 'http_' + r.status; throw e; } return j; }))
       .finally(() => clearTimeout(timer));
+  }
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  async function api(path, ms, body, onWaking) {
+    const until = Date.now() + 100000;
+    for (;;) {
+      try { return await once(path, ms, body); }
+      catch (e) {
+        const asleep = e instanceof TypeError || e.name === 'AbortError' || e.code === 'http_502' || e.code === 'http_503';
+        if (!asleep || navigator.onLine === false || Date.now() > until) throw e;
+        if (onWaking) onWaking();
+        fetch(SYNC_URL + '/health', { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); // a plain request, to nudge it awake
+        await pause(6000);
+      }
+    }
   }
   function gSay(msg, busy) { gstate = { busy: !!busy, msg }; const el = document.getElementById('gbox'); if (el) el.innerHTML = gBox(); }
   function gBox() {
@@ -357,9 +373,9 @@
   }
   async function syncGarmin() {
     if (!canSync() || gstate.busy) return;
-    gSay('Asking the server. If it has been asleep this takes up to a minute.', true);
+    gSay('Asking Garmin…', true);
     try {
-      const j = await api(`/workouts?from=${TRIP.days[0].date}&to=${todayIso > TRIP.days[N - 1].date ? TRIP.days[N - 1].date : todayIso}`);
+      const j = await api(`/workouts?from=${TRIP.days[0].date}&to=${todayIso > TRIP.days[N - 1].date ? TRIP.days[N - 1].date : todayIso}`, 30000, null, () => gSay('The server was asleep and is waking. This takes up to a minute…', true));
       const old = {}; Object.values(store.garmin.byDate).forEach(a => a.forEach(w => { old[w.id] = w; }));
       const by = {};
       (j.workouts || []).forEach(w => {
@@ -611,7 +627,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '4';
+  const APP_VERSION = '5';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
