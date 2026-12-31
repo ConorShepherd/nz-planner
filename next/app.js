@@ -445,7 +445,12 @@
       }
     }
   }
-  const waitText = t => 'Garmin has asked us to wait before asking again. Nothing is wrong with your signal or your key. Try Sync now after ' + new Date(t + 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.';
+  const waitText = t => {
+    const d = new Date(t + 60000), now = new Date(), tm = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+    const when = days === 0 ? 'today at ' + tm : days === 1 ? 'tomorrow at ' + tm : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + tm;
+    return 'Garmin has told us to wait until ' + when + ' before asking again. Nothing is wrong with your signal. The app will try by itself after that; tapping before then does nothing.';
+  };
   function gSay(msg, busy) { gstate = { busy: !!busy, msg }; const el = document.getElementById('gbox'); if (el) el.innerHTML = gBox(); }
   function gBox() {
     const when = store.garmin.last ? 'Last synced ' + new Date(store.garmin.last).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not synced yet.';
@@ -722,7 +727,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '7';
+  const APP_VERSION = '8';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

@@ -39,6 +39,7 @@ function jwtExp(t) {
   try { return JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).exp * 1000; } catch (e) { return 0; }
 }
 const encKey = () => crypto.createHash('sha256').update('garmin-token|' + (process.env.GARMIN_API_KEY || '').trim()).digest();
+const keyId = () => crypto.createHash('sha256').update('kid|' + (process.env.GARMIN_API_KEY || '').trim()).digest('hex').slice(0, 12); // tells a replaced key apart, reveals nothing
 function seal(text) {
   const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', encKey(), iv);
   return Buffer.concat([iv, c.update(text, 'utf8'), c.final(), c.getAuthTag()]).toString('base64');
@@ -53,7 +54,7 @@ function loadGarmin() { // once per start: read the saved token and any wait
     try {
       const r = await (await db()).query(`select v from kv where name = 'garmin'`);
       const v = r.rows[0] && r.rows[0].v;
-      if (!v) return;
+      if (!v || v.kid !== keyId()) return; // a new Garmin key starts clean: the old key's wait and token don't apply
       wait = { until: v.until || 0, fails: v.fails || 0 };
       if (v.token && v.exp > Date.now()) token = { value: unseal(v.token), exp: v.exp };
     } catch (e) { if (e.code !== 'no_db') console.log('saved Garmin token not read:', e.code || e.name); }
@@ -62,7 +63,7 @@ function loadGarmin() { // once per start: read the saved token and any wait
 }
 async function saveGarmin() {
   try {
-    const v = { until: wait.until, fails: wait.fails, token: token ? seal(token.value) : null, exp: token ? token.exp : 0 };
+    const v = { kid: keyId(), until: wait.until, fails: wait.fails, token: token ? seal(token.value) : null, exp: token ? token.exp : 0 };
     await (await db()).query(`insert into kv (name, v) values ('garmin', $1) on conflict (name) do update set v = excluded.v`, [JSON.stringify(v)]);
   } catch (e) { if (e.code !== 'no_db') console.log('Garmin token not saved:', e.code || e.name); }
 }
