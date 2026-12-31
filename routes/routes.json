@@ -1,0 +1,187 @@
+{
+ "credit": "Route: © OpenStreetMap contributors (ODbL). Heights: LINZ (CC BY 4.0).",
+ "routes": [
+  {
+   "file": "alex-knob.gpx",
+   "activity": "alex-knob",
+   "title": "Alex Knob",
+   "km": 15.3,
+   "up": 1115,
+   "down": 1115,
+   "returnsSameWay": true,
+   "lastMapped": "2024-04",
+   "note": "Measures 15.3 km return; usually given as about 17 km."
+  },
+  {
+   "file": "brewster-hut.gpx",
+   "activity": "brewster",
+   "title": "Brewster Hut",
+   "km": 5.5,
+   "up": 988,
+   "down": 988,
+   "returnsSameWay": true,
+   "lastMapped": "2024-03",
+   "note": "The Haast River crossing at the start has no bridge. Do not cross if it is high."
+  },
+  {
+   "file": "cape-brett-day-1.gpx",
+   "activity": "ni-cape-brett-1",
+   "title": "Cape Brett 1: Rawhiti to hut",
+   "up": 971,
+   "down": 939,
+   "km": 15.4,
+   "returnsSameWay": false,
+   "lastMapped": "2026-01",
+   "note": "Crosses the beach at Oke Bay: avoid an hour either side of high tide."
+  },
+  {
+   "file": "cape-brett-day-2.gpx",
+   "activity": "ni-cape-brett-2",
+   "title": "Cape Brett 2: hut to Rawhiti",
+   "up": 939,
+   "down": 971,
+   "km": 15.4,
+   "returnsSameWay": false,
+   "lastMapped": "2026-01",
+   "note": "Crosses the beach at Oke Bay: avoid an hour either side of high tide."
+  },
+  {
+   "file": "cathedral-cove.gpx",
+   "activity": "ni-cathedral-cove",
+   "title": "Cathedral Cove from Grange Road",
+   "km": 3.6,
+   "up": 174,
+   "down": 175,
+   "returnsSameWay": true,
+   "lastMapped": "2026-10",
+   "note": "Starts at the Grange Road shuttle stop; there is no parking there."
+  },
+  {
+   "file": "mt-brown-day-1.gpx",
+   "activity": "mt-brown-1",
+   "title": "Mt Brown 1: car park to hut",
+   "km": 4.0,
+   "up": 983,
+   "down": 0,
+   "returnsSameWay": false,
+   "lastMapped": "2024-04",
+   "note": "Up from the Geologist Creek car park. Come back the same way; there is no file for the Styx side, where the track is flood damaged."
+  },
+  {
+   "file": "old-ghost-road-lyell.gpx",
+   "activity": "si-ogr-lyell",
+   "title": "Old Ghost Road: Lyell to Lyell Saddle",
+   "km": 31.8,
+   "up": 970,
+   "down": 970,
+   "returnsSameWay": true,
+   "lastMapped": "2025-04",
+   "note": "Measures 31.8 km return; usually given as 36 km."
+  },
+  {
+   "file": "pinnacles.gpx",
+   "activity": "ni-pinnacles",
+   "title": "The Pinnacles via Webb Creek",
+   "km": 14.2,
+   "up": 804,
+   "down": 802,
+   "returnsSameWay": true,
+   "lastMapped": "2026-07"
+  },
+  {
+   "file": "pouakai-circuit-day-1.gpx",
+   "activity": "ni-pouakai-circuit-1",
+   "title": "Pouakai 1: North Egmont to Holly Hut",
+   "km": 8.0,
+   "up": 462,
+   "down": 427,
+   "returnsSameWay": false,
+   "lastMapped": "2026-02",
+   "note": "Minarapa Stream, just before Holly Hut, has no bridge."
+  },
+  {
+   "file": "pouakai-circuit-day-2.gpx",
+   "activity": "ni-pouakai-circuit-2",
+   "title": "Pouakai 2: Holly Hut to North Egmont",
+   "km": 15.6,
+   "up": 973,
+   "down": 1006,
+   "returnsSameWay": false,
+   "lastMapped": "2026-04",
+   "note": "Measures 15.6 km; DOC says 17.5 km."
+  },
+  {
+   "file": "rangitoto.gpx",
+   "activity": "ni-rangitoto",
+   "title": "Rangitoto summit and lava caves",
+   "km": 6.5,
+   "up": 256,
+   "down": 254,
+   "returnsSameWay": false,
+   "lastMapped": "2026-05"
+  },
+  {
+   "file": "rob-roy.gpx",
+   "activity": "rob-roy",
+   "title": "Rob Roy Glacier Track",
+   "km": 10.2,
+   "up": null,
+   "down": null,
+   "returnsSameWay": true,
+   "lastMapped": "2025-12"
+  },
+  {
+   "file": "scotts-beach.gpx",
+   "activity": "si-scotts-beach",
+   "title": "Heaphy: Kohaihai to Scotts Beach",
+   "km": 6.1,
+   "up": 173,
+   "down": 172,
+   "returnsSameWay": true,
+   "lastMapped": "2023-09"
+  },
+  {
+   "file": "tongariro-day-1.gpx",
+   "activity": "ni-tnc-1",
+   "title": "Tongariro 1: Whakapapa to Mangatepopo",
+   "km": 9.1,
+   "up": 243,
+   "down": 176,
+   "returnsSameWay": false,
+   "lastMapped": "2026-11",
+   "note": "Two breaks of 7 m and 17 m in the mapped track are joined with a straight line."
+  },
+  {
+   "file": "tongariro-day-2.gpx",
+   "activity": "ni-tnc-2",
+   "title": "Tongariro 2: Mangatepopo to Whakapapa",
+   "km": 35.8,
+   "up": 1303,
+   "down": 1372,
+   "returnsSameWay": false,
+   "lastMapped": "2026-11"
+  },
+  {
+   "file": "welcome-flat-day-1.gpx",
+   "activity": "wellcome-flat-1",
+   "title": "Welcome Flat 1: SH6 to hut",
+   "km": 16.5,
+   "up": 576,
+   "down": 191,
+   "returnsSameWay": false,
+   "lastMapped": "2026-03",
+   "note": "Measures 16.5 km; DOC says 18 km. Rough Creek has no bridge."
+  },
+  {
+   "file": "welcome-flat-day-2.gpx",
+   "activity": "wellcome-flat-2",
+   "title": "Welcome Flat 2: hut to SH6",
+   "km": 16.5,
+   "up": 188,
+   "down": 567,
+   "returnsSameWay": false,
+   "lastMapped": "2026-03",
+   "note": "Measures 16.5 km; DOC says 18 km. Rough Creek has no bridge."
+  }
+ ]
+}
