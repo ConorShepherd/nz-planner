@@ -298,7 +298,12 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
   if (process.env.GARMIN_API_KEY) (async () => {
     try {
       await loadGarmin();
-      if (token || waiting()) return;
+      if (waiting()) { // told to wait: is that about this key, or about this server's address? A request with no key at all tells them apart.
+        const r = await fetch(BASE + TOKEN_PATH, { method: 'POST' });
+        console.log('garmin address check: a request with no key was answered', r.status, '| retry-after:', r.headers.get('retry-after') || 'none');
+        return;
+      }
+      if (token) return;
       const page = await garmin('/activitylist-service/activities/search/activities?start=0&limit=1');
       const one = Array.isArray(page) ? page[0] : null;
       console.log('garmin start check: ok,', Array.isArray(page) ? page.length + ' activity read' : 'answer was ' + typeof page, one ? '| fields: ' + Object.keys(one).join(',') : '');
