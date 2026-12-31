@@ -95,7 +95,7 @@ async function getToken(force) {
     console.log('garmin token request answered', r.status);
     if (r.status === 429) throw await backOff(r, 'token');
     if (r.status === 401 || r.status === 403) throw problem(502, 'bad_key', 'Garmin did not accept the key. It may have expired or been deleted.');
-    if (!r.ok) { wait.until = Date.now() + 2 * 60 * 1000; throw problem(502, 'garmin_down', 'Garmin answered ' + r.status + ' when asked for a token.'); }
+    if (!r.ok) { wait.until = Date.now() + 15 * 60 * 1000; await saveGarmin(); throw problem(502, 'garmin_down', 'Garmin answered ' + r.status + ' when asked for a token.'); }
     let value = text;
     if (text.startsWith('{')) { const j = JSON.parse(text); value = j.access_token || j.accessToken || j.token; }
     value = String(value || '').replace(/^"|"$/g, '');
@@ -293,4 +293,15 @@ export const server = http.createServer(async (req, res) => {
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   server.listen(PORT, () => console.log('listening on ' + PORT));
+  // One quiet try at start: if there is a key, no saved sign-in and no wait, ask Garmin once and
+  // read one activity, so the log shows whether the key works without anyone tapping.
+  if (process.env.GARMIN_API_KEY) (async () => {
+    try {
+      await loadGarmin();
+      if (token || waiting()) return;
+      const page = await garmin('/activitylist-service/activities/search/activities?start=0&limit=1');
+      const one = Array.isArray(page) ? page[0] : null;
+      console.log('garmin start check: ok,', Array.isArray(page) ? page.length + ' activity read' : 'answer was ' + typeof page, one ? '| fields: ' + Object.keys(one).join(',') : '');
+    } catch (e) { console.log('garmin start check failed:', e.code || e.name, e.status ? e.message : ''); }
+  })();
 }

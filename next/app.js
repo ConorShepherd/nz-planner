@@ -556,7 +556,7 @@
     const d = new Date(t + 60000), now = new Date(), tm = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
     const when = days === 0 ? 'today at ' + tm : days === 1 ? 'tomorrow at ' + tm : d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + tm;
-    return 'Garmin has told us to wait until ' + when + ' before asking again. Nothing is wrong with your signal. The app will try by itself after that; tapping before then does nothing.';
+    return 'Garmin has told us to wait until ' + when + ' before asking again. Nothing is wrong with your signal. The app will try by itself after that.';
   };
   function gSay(msg, busy) { gstate = { busy: !!busy, msg }; const el = document.getElementById('gbox'); if (el) el.innerHTML = gBox(); }
   function gBox() {
@@ -767,7 +767,7 @@
     else if (ds.zoom) { zoom = ds.zoom; render(true); }
     else if (ds.pick != null) { picked = +ds.pick; render(true); }
     else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
-    else if (b.id === 'gsync') { gstate.msg = ''; syncGarmin(); }
+    else if (b.id === 'gsync') { gstate.msg = ''; store.garmin.wait = 0; syncGarmin(); } // a tap always asks the server, which knows whether Garmin's wait still applies
     else if (ds.deltrack) { const [dt, id] = ds.deltrack.split('|'); store.tracks[dt] = store.tracks[dt].filter(t => t.id !== id); touch('track|' + dt + '|' + id); save(); render(true); }
     else if (ds.delphoto) { const [dt, id] = ds.delphoto.split('|'); store.photos[dt] = store.photos[dt].filter(t => t.id !== id); touch('photo|' + dt + '|' + id); save(); render(true); }
   });
@@ -854,7 +854,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '11';
+  const APP_VERSION = '12';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
