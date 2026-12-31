@@ -269,8 +269,13 @@ export const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST') {
       if (url.pathname === '/state') return send(200, await syncState(await readBody(req, 2500000)));
-      return send(404, { error: 'not_found' });
     }
+    if (req.method === 'GET' && url.pathname === '/plan') { // the whole plan in the planner's shape, for the morning report and the backup
+      const r = await (await db()).query(`select v, t, by from entries where k = 'full'`);
+      if (!r.rows[0] || !r.rows[0].v) return send(404, { error: 'no_plan', message: 'No plan has been saved from a phone yet.' });
+      return send(200, { state: r.rows[0].v, updated_at: new Date(Number(r.rows[0].t)).toISOString(), by: r.rows[0].by });
+    }
+    if (req.method === 'POST') return send(404, { error: 'not_found' });
     if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, database: !!process.env.DATABASE_URL, person: PERSON });
     if (url.pathname === '/workouts') {
       const from = url.searchParams.get('from'), to = url.searchParams.get('to');

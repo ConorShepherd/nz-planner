@@ -41,6 +41,7 @@
     if (kind === 'done') return (store.done[d] && store.done[d][id]) ? true : null;
     if (kind === 'note') return store.notes[d] || null;
     if (kind === 'order') return store.order || null;
+    if (kind === 'full') return store.fullTxt ? JSON.parse(store.fullTxt) : null;
     if (ED.includes(kind)) { const v = store.ed[kind][rest.length ? d + '|' + id : d]; return v === undefined ? null : { v }; }
     if (kind === 'track') return (store.tracks[d] || []).find(t => t.id === id) || null;
     if (kind === 'photo') { const x = (store.photos[d] || []).find(t => t.id === id); return x ? x.src : null; }
@@ -52,6 +53,7 @@
     else if (kind === 'note') { if (v) store.notes[d] = v; else delete store.notes[d]; }
     else if (kind === 'order') { store.order = Array.isArray(v) && v.length === N ? v : null; planChanged(); }
     else if (ED.includes(kind)) { const key = rest.length ? d + '|' + id : d; if (v && 'v' in v) store.ed[kind][key] = v.v; else delete store.ed[kind][key]; planChanged(); }
+    else if (kind === 'full') { if (v) store.fullTxt = JSON.stringify(v); }
     else if (kind === 'plan') { if (v && Array.isArray(v.acts) && store.ed.sched[d] === undefined) { store.ed.sched[d] = v.acts; planChanged(); } } // from app version 7 and 8
     else if (kind === 'track') { const a = (store.tracks[d] = (store.tracks[d] || []).filter(t => t.id !== id)); if (v) a.push(v); }
     else if (kind === 'photo') { const a = (store.photos[d] = (store.photos[d] || []).filter(t => t.id !== id)); if (v) a.push({ id, src: v }); }
@@ -125,8 +127,16 @@
   function planChanged(now) { // recompute after any change to the plan or the day order
     if (!ENG) return;
     clearTimeout(planTimer);
-    const go = () => { try { ENG.load(buildState()); } catch (e) {} readEngine(); if (ready && (now || !typingNow())) render(true); };
+    const go = () => { let st = null; try { st = buildState(); ENG.load(st); } catch (e) {} readEngine(); shareFull(st); if (ready && (now || !typingNow())) render(true); };
     if (now) go(); else planTimer = setTimeout(go, 50);
+  }
+  // The whole plan in the planner's shape is also kept on the private server (key "full"), so the
+  // morning report and the daily backup can read it without a phone.
+  function shareFull(st) {
+    if (!st) return;
+    const txt = JSON.stringify(st);
+    if (store.fullTxt === txt) return;
+    store.fullTxt = txt; touch('full'); save();
   }
   let ready = false;
   if (BASE && location.protocol !== 'file:') {
@@ -844,7 +854,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '10';
+  const APP_VERSION = '11';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
