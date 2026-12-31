@@ -428,7 +428,6 @@
   function routeHtml(a) {
     const r = a && ROUTES[a.id]; if (!r) return '';
     return `<div class="route"><a class="btn btn-small" data-route="${esc(r.file)}" href="routes/${esc(r.file)}" download="${esc(r.file)}">Route for your watch</a>
-      <div class="small">${esc([r.km ? km(r.km) : '', r.up != null ? r.up + ' m up' : '', r.returnsSameWay ? 'includes the walk back' : ''].filter(Boolean).join(' · '))}</div>
       ${r.note ? `<div class="small"><b>Note:</b> ${esc(r.note)}</div>` : ''}
       <details><summary>How to get it on the Garmin</summary><ol><li>Tap the button to download the route.</li><li>Open your phone's files app (My Files on Samsung), go to Downloads and tap the file. If it asks, choose Garmin Connect. If it doesn't open, hold the file and look for Open with.</li><li>Save it as a course, then choose Send to Device.</li></ol><p>You need signal for this. Chrome's own Downloads list may say it can't open the file. If Garmin Connect isn't offered, import the file on the Courses page of the Garmin Connect website.</p><p>A guide only: follow the track markers and check DOC alerts.</p><p class="small">${esc(ROUTE_CREDIT)}</p></details></div>`;
   }
@@ -1281,7 +1280,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '24';
+  const APP_VERSION = '25';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
