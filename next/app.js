@@ -362,7 +362,7 @@
     let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span><span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
       <div class="row spread"><h1>Edit the day</h1><button id="edone" class="btn-main">Done</button></div>
       <div class="card"><h2>Stops, in order</h2>`;
-    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(w.msg)}</li>`).join('') + `</ul>`;
+    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
       <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
     h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
@@ -441,7 +441,10 @@
     st.forEach(s => { if (!used.has(s)) out.push({ name: s.name, c: s.c, drive: true }); });
     return out;
   }
-  const how = a => { const t = (a && a.types) || []; return t.includes('paddle') ? 'on the water' : t.includes('bike') ? 'riding' : t.includes('hike') || t.includes('run') || t.includes('climb') ? 'on foot' : 'there'; };
+  // The planner's warnings, in this app's number style and without its private shorthand
+  const warnText = m => String(m).replace(/ based on Tasmania data/, '').replace(/~?(\d+(?:\.\d+)?)h\b/g, (x, n) => hm(+n));
+  const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}</a>`);
+  const how = a => { const t = (a && a.types) || []; return t.includes('paddle') ? 'on the water' : t.includes('bike') ? 'riding' : t.includes('hike') || t.includes('run') || t.includes('climb') ? 'on foot' : 'time there'; };
 
   function renderToday() {
     if (editing && canEdit()) return renderEdit(day(shown));
@@ -488,7 +491,7 @@
       <div><div class="num">${hm(d.drive)}</div><div class="lab">${d.ferry ? 'driving and ferry' : 'driving'}</div></div>
       <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
-    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(w.msg)}</li>`).join('') + `</ul>`;
+    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
     else if (DER && !d.live) h += `<p class="small">Driving time is an estimate until the road times are looked up, which needs signal.</p>`;
     if (stops.length) {
@@ -497,7 +500,7 @@
         let inner = `<div class="${on ? 'done-name' : ''}"><b>${esc(s.name)}</b></div>`;
         if (a) {
           inner += `<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>`;
-          if (a.my) inner += `<div class="mine">${esc(a.my)}</div>`;
+          if (a.my) inner += `<div class="mine">${linkify(a.my)}</div>`;
           inner += routeHtml(a);
           if (a.notes) inner += `<details><summary>About this stop</summary><p>${esc(a.notes)}${a.notes.length >= 400 ? '…' : ''}</p></details>`;
         } else inner += `<div class="small">${d.fly ? 'Where the trip ends' : 'Where you sleep'}</div>`;
@@ -581,21 +584,75 @@
     h += loadHtml();
     return h + `</div>`;
   }
-  let ovSel = null; // a stretch of days picked on the load bars: [first, last]
-  function loadHtml() { // a bar per day, coloured by the same rule as the day's label; pick a stretch to add it up
-    if (!DER) return '';
-    const max = Math.max.apply(null, DER.map(d => d.total).concat(1)), col = ['var(--accent, #0F5C4A)', 'var(--warn-ink)', 'var(--crit-ink)'];
-    const sel = ovSel || [Math.max(todayIdx, 0), Math.min(N - 1, Math.max(todayIdx, 0) + 6)], inSel = i => i >= sel[0] && i <= sel[1];
-    let h = `<h2 style="margin-top:14px">Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included. Tap a day to start a stretch, then another to end it.</p>
-      <div style="display:flex;align-items:flex-end;gap:2px;height:72px">` + DER.map((d, i) => `<button data-bar="${i}" aria-label="${esc(dlabel(d.date))}: ${LEVEL[d.level]}, ${hm(d.total)}" aria-pressed="${inSel(i)}" style="flex:1;min-width:0;min-height:0;padding:0;border:0;border-radius:2px;align-self:stretch;background:${inSel(i) ? 'var(--warn-bg)' : 'transparent'};display:flex;align-items:flex-end"><span style="display:block;width:100%;border-radius:2px;height:${Math.max(4, Math.round(d.total / max * 100))}%;background:${col[d.level]};opacity:${i < todayIdx ? .45 : 1}"></span></button>`).join('') + `</div>`;
-    const ds = DER.slice(sel[0], sel[1] + 1), sum = k => ds.reduce((t, d) => t + (d[k] || 0), 0);
+  // The load view: a bar per day, coloured by the same rule as the day's label, and a window that slides along
+  // the trip. Drag the window, pull its ends, or use the buttons; the totals follow.
+  let win = null; // { a: first day, n: days }
+  const winFix = () => { win.n = Math.max(1, Math.min(N, win.n)); win.a = Math.max(0, Math.min(N - win.n, win.a)); };
+  function loadTotals() {
+    const ds = DER.slice(win.a, win.a + win.n), sum = k => ds.reduce((t, d) => t + (d[k] || 0), 0);
     let run = 0, best = 0; ds.forEach(d => { run = d.level > 0 ? run + 1 : 0; best = Math.max(best, run); });
     const rest = ds.filter(d => !d.km && !d.gain && !d.paddle && d.total - d.drive < 2).length, big = ds.filter(d => d.level === 1).length, vbig = ds.filter(d => d.level === 2).length;
-    h += `<p><b>${esc(dlabel(ds[0].date))}${ds.length > 1 ? ' to ' + esc(dlabel(ds[ds.length - 1].date)) : ''}</b> · ${ds.length} ${ds.length === 1 ? 'day' : 'days'}</p>
+    return `<p><b>${esc(dlabel(ds[0].date))}${ds.length > 1 ? ' to ' + esc(dlabel(ds[ds.length - 1].date)) : ''}</b> · ${ds.length} ${ds.length === 1 ? 'day' : 'days'}</p>
       <div class="stats four"><div><div class="num">${km(sum('km'))}</div><div class="lab">on foot</div></div><div><div class="num">${Math.round(sum('gain'))} m</div><div class="lab">climb</div></div>
       <div><div class="num">${hm(sum('paddle'))}</div><div class="lab">paddling</div></div><div><div class="num">${hm(sum('drive'))}</div><div class="lab">driving</div></div></div>
-      <p class="small">${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
-    return h;
+      <p class="small">${hm(sum('total'))} in all. ${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
+  }
+  function loadHtml() {
+    if (!DER) return '';
+    if (!win) win = { a: Math.max(todayIdx, 0), n: 7 };
+    winFix();
+    const max = Math.max.apply(null, DER.map(d => d.total).concat(1)), col = ['var(--accent, #0F5C4A)', 'var(--warn-ink)', 'var(--crit-ink)'];
+    const sizeBtn = n => `<button class="chip" data-wsize="${n}" aria-pressed="${win.n === n}">${n} days</button>`;
+    return `<h2 style="margin-top:14px">Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included. Drag the window along the trip, or pull its ends to make it longer or shorter.</p>
+      <div class="row wrap" style="gap:6px">${[3, 5, 7, 14].map(sizeBtn).join('')}<button class="chip" id="whard">Hardest stretch</button></div>
+      <div id="lbars" style="position:relative;display:flex;align-items:flex-end;gap:2px;height:84px;touch-action:pan-y;user-select:none;-webkit-user-select:none;margin:8px 11px">` +
+      DER.map((d, i) => `<span title="${esc(dlabel(d.date))}" style="flex:1;min-width:0;border-radius:2px;height:${Math.max(4, Math.round(d.total / max * 100))}%;background:${col[d.level]};opacity:${i < todayIdx ? .45 : 1}"></span>`).join('') +
+      `<div id="lwin" style="position:absolute;top:-4px;bottom:-4px;border:2px solid var(--ink);border-radius:8px;background:rgba(127,127,127,.16);cursor:grab">
+        <span data-h="l" style="position:absolute;left:-13px;top:50%;width:22px;height:36px;margin-top:-18px;border-radius:8px;background:var(--ink);cursor:ew-resize"></span>
+        <span data-h="r" style="position:absolute;right:-13px;top:50%;width:22px;height:36px;margin-top:-18px;border-radius:8px;background:var(--ink);cursor:ew-resize"></span></div></div>
+      <div class="row" style="gap:6px"><button class="btn-small" data-wmove="-1" aria-label="Move the window a day earlier">‹ Earlier</button><button class="btn-small" data-wgrow="-1" aria-label="One day shorter">− Day</button><button class="btn-small" data-wgrow="1" aria-label="One day longer">+ Day</button><button class="btn-small" data-wmove="1" aria-label="Move the window a day later">Later ›</button></div>
+      <div id="ltot" aria-live="polite">${loadTotals()}</div><p class="small" id="lwhy"></p>`;
+  }
+  function paintLoad() { // move the window and refresh the totals without redrawing the bars (a drag must keep hold of them)
+    const w = document.getElementById('lwin'), t = document.getElementById('ltot'); if (!w || !t) return;
+    winFix();
+    w.style.left = 'calc(' + (win.a / N * 100) + '% - 3px)'; w.style.width = 'calc(' + (win.n / N * 100) + '% + 4px)';
+    t.innerHTML = loadTotals();
+    document.querySelectorAll('[data-wsize]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.wsize === win.n)));
+  }
+  function hardest() { // the toughest window of this length: most big and very big days first (very big counts double), then most hours
+    let best = 0, bs = -1, bh = -1;
+    for (let a = 0; a + win.n <= N; a++) {
+      const ds = DER.slice(a, a + win.n), sc = ds.reduce((t, d) => t + d.level, 0), h = ds.reduce((t, d) => t + d.total, 0);
+      if (sc > bs || (sc === bs && h > bh)) { best = a; bs = sc; bh = h; }
+    }
+    win.a = best; paintLoad();
+    const y = document.getElementById('lwhy'); if (y) y.textContent = 'Hardest is the window with the most big and very big days (a very big day counts double), then the most hours.';
+  }
+  function wireLoad() {
+    const box = document.getElementById('lbars'); if (!box) return;
+    paintLoad();
+    const dayAt = x => { const r = box.getBoundingClientRect(); return Math.max(0, Math.min(N - 1, Math.floor((x - r.left) / r.width * N))); };
+    box.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      const h = e.target.dataset && e.target.dataset.h, i0 = dayAt(e.clientX);
+      const inside = i0 >= win.a && i0 < win.a + win.n;
+      if (!h && !inside) { win.a = i0 - Math.floor(win.n / 2); paintLoad(); } // a tap elsewhere brings the window there, and it can be dragged on from there
+      const from = { a: win.a, n: win.n }, grab = i0;
+      const y = document.getElementById('lwhy'); if (y) y.textContent = '';
+      try { box.setPointerCapture(e.pointerId); } catch (x) {}
+      const move = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        const d = dayAt(ev.clientX) - grab;
+        if (h === 'l') { const a = Math.max(0, Math.min(from.a + from.n - 1, from.a + d)); win.a = a; win.n = from.a + from.n - a; }
+        else if (h === 'r') win.n = Math.max(1, Math.min(N - from.a, from.n + d));
+        else win.a = from.a + d;
+        paintLoad();
+      };
+      const end = ev => { if (ev.pointerId !== e.pointerId) return; box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', end); box.removeEventListener('pointercancel', end); };
+      box.addEventListener('pointermove', move); box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+      e.preventDefault();
+    });
   }
   function tripsHtml() { // which trip this is, who is on it, how to invite someone, and the way to other trips
     const T = window.TRIPS, names = Object.values(store.who || {}).filter(Boolean);
@@ -629,7 +686,7 @@
         let rows = '';
         for (let p = u.start; p < u.start + u.len; p++) {
           const r = planRow(p, true), wasBooked = r.d.moved && r.d.acts.some(a => a.booked);
-          rows += `<div class="row" style="padding:6px 0">${r.top}</div>${wasBooked ? `<div class="small" style="color:var(--warn,#9a4a00)">Booked for ${esc(dlabel(TRIP.days[o0.indexOf(r.d.src)].date))}: change the booking too.</div>` : ''}${r.d.warns.filter(w => w.type === 'warn').map(w => `<div class="small">⚠ ${esc(w.msg)}</div>`).join('')}`;
+          rows += `<div class="row" style="padding:6px 0">${r.top}</div>${wasBooked ? `<div class="small" style="color:var(--warn,#9a4a00)">Booked for ${esc(dlabel(TRIP.days[o0.indexOf(r.d.src)].date))}: change the booking too.</div>` : ''}${r.d.warns.filter(w => w.type === 'warn').map(w => `<div class="small">⚠ ${esc(warnText(w.msg))}</div>`).join('')}`;
         }
         h += `<div class="dayrow"><div class="row" style="padding:10px 12px;align-items:flex-start">
           <button class="btn-small" data-pin="${u.start}" aria-pressed="${u.pinned}" aria-label="${u.pinned ? 'Unlock' : 'Lock'} ${esc(label)}">${u.pinned ? '🔒' : '🔓'}</button>
@@ -652,7 +709,7 @@
     }
     if (store.order) h += `<button id="reset" class="btn-small">Put the days back in their original order</button>`;
     h += tripsHtml();
-    view.innerHTML = h;
+    view.innerHTML = h; wireLoad();
   }
 
   // ── Map ──────────────────────────────────────────────
@@ -971,7 +1028,10 @@
     else if (ds.eup != null || ds.edown != null) { const d = day(shown), ids = d.acts.map(a => a.id), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
     else if (ds.ecamp != null) setKey('camp', dk(day(shown).src), +ds.ecamp);
     else if (ds.eeve != null) { const d = day(shown); setKey('eve', dk(d.src), !d.eve); }
-    else if (ds.bar != null) { const i = +ds.bar; ovSel = !ovSel || ovSel[0] !== ovSel[1] ? [i, i] : [Math.min(ovSel[0], i), Math.max(ovSel[0], i)]; render(true); }
+    else if (ds.wsize != null) { const mid = win.a + win.n / 2; win.n = +ds.wsize; win.a = Math.round(mid - win.n / 2); paintLoad(); }
+    else if (ds.wmove != null) { win.a += +ds.wmove; paintLoad(); }
+    else if (ds.wgrow != null) { win.n += +ds.wgrow; paintLoad(); }
+    else if (b.id === 'whard') hardest();
     else if (ds.topen != null) window.TRIPS.open(ds.topen);
     else if (b.id === 'tmenu') window.TRIPS.menu();
     else if (b.id === 'tinvite') { const url = window.TRIPS.link(TRIP.phrase), msg = document.getElementById('tmsg');
@@ -1221,7 +1281,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '23';
+  const APP_VERSION = '24';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

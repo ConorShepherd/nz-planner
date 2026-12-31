@@ -224,6 +224,17 @@ async function copyAcross(to, fromUrl) {
         for (const r of rows) await c.query('insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, $5) on conflict (k) do nothing', [r.k, JSON.stringify(r.v), r.t, r.by, r.seq]);
         last = Number(rows[rows.length - 1].seq); copied += rows.length;
       }
+      // trips started in the app, and their entries (tables that an older first database may not have)
+      const tr = await from.query('select id, hash, made from trips').catch(() => ({ rows: [] }));
+      for (const r of tr.rows) await c.query('insert into trips (id, hash, made) values ($1, $2, $3) on conflict (id) do nothing', [r.id, r.hash, r.made]);
+      let tl = 0, tcopied = 0;
+      for (;;) {
+        const { rows } = await from.query('select trip, k, v, t, by, seq from tentries where seq > $1 order by seq limit 50', [tl]).catch(() => ({ rows: [] }));
+        if (!rows.length) break;
+        for (const r of rows) await c.query('insert into tentries (trip, k, v, t, by, seq) values ($1, $2, $3, $4, $5, $6) on conflict (trip, k) do nothing', [r.trip, r.k, JSON.stringify(r.v), r.t, r.by, r.seq]);
+        tl = Number(rows[rows.length - 1].seq); tcopied += rows.length;
+      }
+      if (tr.rows.length) console.log('database: copied', tr.rows.length, 'app-made trips with', tcopied, 'entries');
       const kv = await from.query(`select name, v from kv`).catch(() => ({ rows: [] }));
       for (const r of kv.rows) await c.query('insert into kv (name, v) values ($1, $2) on conflict (name) do nothing', [r.name, JSON.stringify(r.v)]);
       const top = Math.max(last, Number((await from.query(`select last_value from entries_seq`)).rows[0].last_value));
