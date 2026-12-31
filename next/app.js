@@ -91,7 +91,7 @@
   // Every place the planner knows, plus anything already in the trip (custom stops, your notes, bookings)
   const CAT = window.CATALOG || { acts: {}, camps: {}, zones: {} };
   const ACT = {};
-  Object.keys(CAT.acts).forEach(id => { const a = CAT.acts[id]; ACT[id] = { id, name: a.n, zone: a.z, types: a.ty, dist: a.d, gain: a.g, hrs: a.h, c: a.c, notes: a.t, book: !!a.b, booked: false, my: '', custom: false }; });
+  Object.keys(CAT.acts).forEach(id => { const a = CAT.acts[id]; ACT[id] = { id, name: a.n, zone: a.z, types: a.ty, dist: a.d, gain: a.g, hrs: a.h, c: a.c, notes: a.t, book: !!a.b, booked: false, my: '', custom: false, bookNote: a.bn, link: a.l, local: a.ld, hard: !!a.hd, rec: !!a.rc, isNew: !!a.nw, lotr: !!a.lo, md: a.md }; });
   TRIP.days.forEach(d => d.acts.forEach(a => { ACT[a.id] = Object.assign(ACT[a.id] || {}, a); }));
   const CAMPS = [];
   Object.keys(CAT.camps).forEach(z => CAT.camps[z].forEach(c => { if (c.c && !CAMPS.some(x => x.name === c.n)) CAMPS.push({ name: c.n, type: c.ty, c: c.c, link: c.l, walkIn: !!c.w, sc: !!c.sc }); }));
@@ -171,12 +171,50 @@
     return (d.from && d.from.c) || ((nightOf(d.slot - 1) || {}).c) || null;
   }
   const actLine = a => [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ');
+  // The planner's own search: every place, by region, with its filters, tags and notes
+  let efilter = 'all', eisland = 'all', esort = 'near';
+  const FILTERS = [['all', 'All'], ['hike', 'Hike'], ['climb', 'Climb'], ['paddle', 'Paddle'], ['run', 'Run'], ['bike', 'Bike'], ['wildlife', 'Wildlife'], ['rec', "Friend rec'd"], ['new', 'New finds'], ['easy', 'Easy days'], ['book', 'Book ahead'], ['lotr', 'LOTR']];
+  const zrank = z => { const i = (CAT.zorder || []).indexOf(z); return i < 0 ? 999 : i; };
+  function passes(a) {
+    const f = efilter, ty = a.types || [];
+    if (f === 'rec') return a.rec; if (f === 'new') return a.isNew; if (f === 'easy') return !a.hard; if (f === 'book') return a.book; if (f === 'lotr') return a.lotr;
+    return f === 'all' || ty.includes(f);
+  }
+  function plannedOn() { const m = {}; for (let i = 0; i < N; i++) day(i).acts.forEach(a => { (m[a.id] = m[a.id] || []).push(i); }); return m; }
+  function actRow(a, far, on, here) {
+    const tags = (a.types || []).concat(a.hard ? ['hard'] : [], a.book ? ['book'] : [], a.lotr ? ['LOTR'] : [], a.rec ? ["friend rec'd"] : [], a.isNew ? ['new'] : [], a.md ? ['day ' + a.md[0] + ' of ' + a.md[1]] : [], a.custom ? ['mine'] : []);
+    const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? '~' + hm(a.hrs) : '', a.local ? '+' + hm(a.local) + ' local drive' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
+    const where = on && on.length ? on.map(i => dlabel(TRIP.days[i].date)).join(', ') : '';
+    const more = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.my ? `<p><b>Your note:</b> ${esc(a.my)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : ''].join('');
+    return `<li class="pick"><div class="grow"><b>${esc(a.name)}</b>
+      <div class="tags">${tags.map(t => `<span class="tag${t === 'hard' || t === 'book' ? ' hot' : ''}">${esc(t)}</span>`).join('')}</div>
+      <div class="small">${esc(stats)}</div>${where ? `<div class="small"><b>✓ Already planned:</b> ${esc(where)}</div>` : ''}
+      ${more ? `<details><summary>Notes and booking</summary>${more}</details>` : ''}</div>
+      ${here ? `<span class="pill plain">On this day</span>` : `<button class="btn-small" data-eadd="${esc(a.id)}" aria-label="Add ${esc(a.name)}">Add</button>`}</li>`;
+  }
   function addResults(d) {
-    const here = anchor(d, true), q = equery.trim().toLowerCase(), have = new Set(d.acts.map(a => a.id));
-    let list = Object.values(ACT).filter(a => !have.has(a.id) && !isOption(a) && (!q || (a.name + ' ' + (a.zone || '')).toLowerCase().includes(q)));
-    list = list.map(a => ({ a, far: here && a.c ? hav(here, a.c) : 9999 })).sort((x, y) => x.far - y.far).slice(0, q ? 20 : 8);
-    if (!list.length) return `<p class="small">Nothing in the places list matches that.</p>`;
-    return `<ul class="stops">` + list.map(x => `<li><div class="grow"><b>${esc(x.a.name)}</b><div class="small">${esc([x.a.zone, actLine(x.a), x.far < 9999 ? Math.round(x.far) + ' km away' : ''].filter(Boolean).join(' · '))}</div></div><button class="btn-small" data-eadd="${esc(x.a.id)}" aria-label="Add ${esc(x.a.name)}">Add</button></li>`).join('') + `</ul>`;
+    const here = anchor(d, true), q = equery.trim().toLowerCase(), have = new Set(d.acts.map(a => a.id)), on = plannedOn();
+    let list = Object.values(ACT).filter(a => !isOption(a) && passes(a) && (eisland === 'all' || (CAT.isl || {})[a.zone] === eisland) && (!q || (a.name + ' ' + (a.zone || '')).toLowerCase().includes(q)))
+      .map(a => ({ a, far: here && a.c ? hav(here, a.c) : 9999 }));
+    const count = `<p class="small" aria-live="polite">${list.length} of ${Object.values(ACT).filter(a => !isOption(a)).length} places</p>`;
+    if (!list.length) return count + `<p class="small">Nothing matches. Try another filter or clear the search.</p>`;
+    if (esort === 'near') return count + `<ul class="stops">` + list.sort((x, y) => x.far - y.far).map(x => actRow(x.a, x.far, on[x.a.id], have.has(x.a.id))).join('') + `</ul>`;
+    list.sort((x, y) => zrank(x.a.zone) - zrank(y.a.zone));
+    let h = count, lastZ = null, lastI = null, open = false;
+    list.forEach(x => {
+      const z = x.a.zone || 'Other', isl = (CAT.isl || {})[z];
+      if (z !== lastZ) {
+        if (open) h += `</ul>`;
+        if (isl && isl !== lastI) { h += `<h3 class="island">${isl === 'N' ? 'North Island' : 'South Island'}</h3>`; lastI = isl; }
+        h += `<h3 class="zone">${esc(z)}</h3><ul class="stops">`; open = true; lastZ = z;
+      }
+      h += actRow(x.a, x.far, on[x.a.id], have.has(x.a.id));
+    });
+    return h + `</ul>`;
+  }
+  function addControls() {
+    const seg = (name, val, opts) => `<div class="chips" role="group" aria-label="${name}">` + opts.map(o => `<button class="chip" data-${name}="${o[0]}" aria-pressed="${val === o[0]}">${esc(o[1])}</button>`).join('') + `</div>`;
+    return seg('efilter', efilter, FILTERS) + seg('eisland', eisland, [['all', 'Both islands'], ['N', 'North'], ['S', 'South']]) + seg('esort', esort, [['near', 'Nearest to this day'], ['zone', 'By region']]);
   }
   function renderEdit(d) {
     let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span><span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
@@ -187,7 +225,7 @@
     h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
       <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
     h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
-      <div id="eresults">${addResults(d)}</div></div>`;
+      <div id="econtrols">${addControls()}</div><div id="eresults">${addResults(d)}</div></div>`;
     const here = anchor(d, true);
     campChoices = CAMPS.filter(c => !c.sc && (!d.camp || c.name !== d.camp.name)).map(c => ({ c, far: here ? hav(here, c.c) : 9999 })).sort((x, y) => x.far - y.far).slice(0, 8);
     h += `<div class="card"><h2>Where you sleep</h2><div class="row spread"><div class="grow"><b>${d.camp ? esc(d.camp.name) : 'No campsite chosen'}</b>${d.camp ? `<div class="small">${esc(campKind(d.camp))}</div>` : ''}</div>${d.camp ? `<button class="btn-small" data-ecamp="-1">Clear</button>` : ''}</div>
@@ -621,7 +659,11 @@
     if (b.id === 'eopen' || b.id === 'eopen2') { editing = true; equery = ''; render(false); }
     else if (b.id === 'edone') { editing = false; equery = ''; render(false); }
     else if (b.id === 'erevert') { const d = day(shown); delete store.plan[d.src]; touch('plan|' + d.src); save(); render(true); }
-    else if (ds.eadd != null) { const d = day(shown), e = edOf(d); e.acts.push(ds.eadd); equery = ''; setEd(d, e); }
+    else if (ds.efilter != null || ds.eisland != null || ds.esort != null) {
+      if (ds.efilter != null) efilter = ds.efilter; if (ds.eisland != null) eisland = ds.eisland; if (ds.esort != null) esort = ds.esort;
+      document.getElementById('econtrols').innerHTML = addControls(); document.getElementById('eresults').innerHTML = addResults(day(shown));
+    }
+    else if (ds.eadd != null) { const d = day(shown), e = edOf(d); e.acts.push(ds.eadd); setEd(d, e); }
     else if (ds.erm != null) { const d = day(shown), e = edOf(d); e.acts.splice(+ds.erm, 1); setEd(d, e); }
     else if (ds.eup != null || ds.edown != null) { const d = day(shown), e = edOf(d), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [e.acts[i], e.acts[j]] = [e.acts[j], e.acts[i]]; setEd(d, e); }
     else if (ds.ecamp != null) { const d = day(shown), e = edOf(d); e.camp = +ds.ecamp < 0 ? null : campOf(campChoices[+ds.ecamp].c); setEd(d, e); }
@@ -727,7 +769,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '8';
+  const APP_VERSION = '9';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

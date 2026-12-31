@@ -107,3 +107,19 @@ textarea { width: 100%; min-height: 70px; font: inherit; color: var(--ink); back
 .hero .stats .lab { color: var(--accent-dim); }
 .stats.four .num { font-size: 17px; white-space: nowrap; }
 [hidden] { display: none !important; }
+
+/* Place search */
+.chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 6px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; min-height: 44px; padding: 0 14px; font-size: 14px; border-radius: 999px; }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--ink); }
+.tag.hot { background: var(--warn-bg); color: var(--warn-ink); }
+.pick { align-items: flex-start; }
+.pick details { margin-top: 6px; font-size: 14px; }
+.pick summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); font-weight: 600; cursor: pointer; }
+:root[data-theme="dark"] .pick summary { color: var(--ink); }
+.pick details p { margin: 4px 0 8px; }
+h3.island { margin: 18px 0 0; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h3.zone { margin: 14px 0 4px; font-size: 16px; }
