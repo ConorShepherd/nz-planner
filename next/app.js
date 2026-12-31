@@ -314,7 +314,7 @@
 
   // ── Routes to follow on a watch (next/routes, made from OpenStreetMap) ──
   let ROUTES = {}, ROUTE_CREDIT = '';
-  const routeLine = {}; // file -> points for the map, once fetched
+  const routeLine = {}, routeText = {}; // file -> points for the map, and the file's own text, once fetched
   if (location.protocol !== 'file:') fetch('routes/routes.json').then(r => r.ok ? r.json() : null).then(j => {
     if (!j) return;
     ROUTE_CREDIT = j.credit || ''; (j.routes || []).forEach(r => { ROUTES[r.activity] = r; });
@@ -326,6 +326,7 @@
   function loadRoute(file) {
     if (routeLine[file]) return Promise.resolve();
     return fetch('routes/' + file).then(r => r.ok ? r.text() : '').then(t => {
+      if (t) routeText[file] = t;
       const pts = []; t.replace(/<trkpt lat="(-?[\d.]+)" lon="(-?[\d.]+)"/g, (m, la, lo) => { pts.push([+la, +lo]); return m; });
       const step = Math.max(1, Math.ceil(pts.length / 250));
       routeLine[file] = pts.filter((x, i) => i % step === 0 || i === pts.length - 1);
@@ -333,10 +334,10 @@
   }
   function routeHtml(a) {
     const r = a && ROUTES[a.id]; if (!r) return '';
-    return `<div class="route"><a class="btn btn-small" href="routes/${esc(r.file)}" download="${esc(r.file)}">Route for your watch</a>
+    return `<div class="route"><a class="btn btn-small" data-route="${esc(r.file)}" href="routes/${esc(r.file)}" download="${esc(r.file)}">Route for your watch</a>
       <div class="small">${esc([r.km ? km(r.km) : '', r.up != null ? r.up + ' m up' : '', r.returnsSameWay ? 'includes the walk back' : ''].filter(Boolean).join(' · '))}</div>
       ${r.note ? `<div class="small"><b>Note:</b> ${esc(r.note)}</div>` : ''}
-      <details><summary>How to get it on the Garmin</summary><p>Tap the button to download the file. Open it with Garmin Connect, save it as a course, then choose Send to Device. A guide only: follow the track markers and check DOC alerts.</p><p class="small">${esc(ROUTE_CREDIT)}</p></details></div>`;
+      <details><summary>How to get it on the Garmin</summary><ol><li>Tap the button to download the route.</li><li>Open your phone's files app (My Files on Samsung), go to Downloads and tap the file. If it asks, choose Garmin Connect. If it doesn't open, hold the file and look for Open with.</li><li>Save it as a course, then choose Send to Device.</li></ol><p>You need signal for this. Chrome's own Downloads list may say it can't open the file. If Garmin Connect isn't offered, import the file on the Courses page of the Garmin Connect website.</p><p>A guide only: follow the track markers and check DOC alerts.</p><p class="small">${esc(ROUTE_CREDIT)}</p></details></div>`;
   }
 
   // Everything to do on a day, in order: every planned activity (whether or not the van has to move
@@ -377,7 +378,7 @@
         <div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>
         <div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>
         <div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div></div>`;
-      if (act && ROUTES[act.id]) h += `<a class="btn btn-light" href="routes/${esc(ROUTES[act.id].file)}" download="${esc(ROUTES[act.id].file)}">Route for your watch</a>`;
+      if (act && ROUTES[act.id]) h += `<a class="btn btn-light" data-route="${esc(ROUTES[act.id].file)}" href="routes/${esc(ROUTES[act.id].file)}" download="${esc(ROUTES[act.id].file)}">Route for your watch</a>`;
       if (!next.drive) h += `<p class="small" style="color:inherit;opacity:.85">No drive needed: this starts from where the van already is.</p>`;
       h += `<div class="row">${next.c ? `<a class="btn btn-light grow" href="${esc(toHere(next.c))}" target="_blank" rel="noopener">Directions</a>` : ''}
         <button class="btn-ghost" data-done="${esc(next.name)}">Done</button></div></div>`;
@@ -792,6 +793,14 @@
   function go(t) { if (location.hash === '#' + t) route(); else location.hash = t; }
   window.addEventListener('hashchange', route);
 
+  view.addEventListener('click', e => { // hand the route over as a GPX file made from the copy kept on the phone, with its proper type
+    const a = e.target.closest('a[data-route]'); if (!a) return;
+    const text = routeText[a.dataset.route]; if (!text) return; // not loaded: the plain link does the job
+    e.preventDefault();
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/gpx+xml' })), l = document.createElement('a');
+    l.href = url; l.download = a.dataset.route; document.body.appendChild(l); l.click(); l.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
   view.addEventListener('click', e => {
     const b = e.target.closest('button, circle');
     if (!b) return;
@@ -928,7 +937,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '18';
+  const APP_VERSION = '19';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
