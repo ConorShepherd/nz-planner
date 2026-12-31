@@ -158,7 +158,7 @@
 
   // ── The plan, with any moved days applied ────────────
   // order[slot] = which original day's contents sit on that date.
-  let draft = null;
+  let draft = null, nightWas = {};
   const lockedOrder = () => store.order || TRIP.days.map((_, i) => i);
   function order() { return draft || lockedOrder(); }
   function readDraft() { // the draft lives in the planner's rules; this is its order in this app's terms
@@ -312,7 +312,9 @@
     const a = realActs(d);
     return a.length ? a.map(x => short(x.name)).join(', ') : 'Nothing planned yet';
   }
+  const T0 = Date.now();
   const LEVEL = ['Comfortable', 'Big day', 'Very big day'];
+  const lvl = d => (!d.fly && !realActs(d).length ? 'Free day' : LEVEL[d.level]);
   function locked(d) {
     return d.slot === 0 || d.fly || d.acts.some(a => a.booked || (!isOption(a) && /Day \d/.test(a.name))) || (d.camp && /hut|hotel|b&b|bed and breakfast/i.test(d.camp.name));
   }
@@ -436,7 +438,7 @@
     if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
       <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
-    h += modesHtml([d], { est: !d.live }) + `<div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div>`;
+    h += modesHtml([d], { est: !d.live }) + `<div><span class="pill l${d.level}">${lvl(d)}</span></div></div>`;
     h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
       <div id="econtrols">${addControls()}</div><div id="eresults">${addResults(d)}</div></div>`;
     h += cform ? customForm() : `<button id="cnew" class="btn-small">Add a place of your own</button>`;
@@ -511,7 +513,15 @@
     return out;
   }
   // The planner's warnings, in this app's number style and without its private shorthand
-  const warnText = m => String(m).replace(/ based on Tasmania data/, '').replace(/~?(\d+(?:\.\d+)?)h\b/g, (x, n) => hm(+n));
+  const warnText = m => String(m).replace(/ based on Tasmania data/, '').replace(/~?(\d+(?:\.\d+)?)h\b/g, (x, n) => hm(+n))
+    .replace(/^Activities from different zones on same day$/, 'The stops are far apart today')
+    .replace(/^Long day: (.+?) total committed$/, 'Long day: $1 in all, driving included')
+    .replace(/^Day very overloaded: (.+?) total \(drive \+ activity\)$/, 'Too much for one day: $1 in all, driving included')
+    .replace(/^2nd hard day in a row.*$/, 'Second big day running')
+    .replace(/^3\+ hard days in a row.*$/, 'Third big day running, or more. Plan an easy day soon')
+    .replace(/^(.+? of driving(?: \(plus the ferry\))?) — very long travel day$/, '$1: a very long day on the road')
+    .replace(/^Backtracking route — (.+) is earlier in the loop than (.+)$/, 'This doubles back: $1 comes before $2 on the loop')
+    .replace(/ — /g, ': ');
   const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}</a>`);
   const how = a => { const t = (a && a.types) || []; return t.includes('paddle') ? 'on the water' : t.includes('bike') ? 'riding' : t.includes('hike') || t.includes('run') || t.includes('climb') ? 'on foot' : 'time there'; };
 
@@ -529,12 +539,20 @@
       <button id="next" aria-label="Next day" ${shown < N - 1 ? '' : 'disabled'}>›</button></div></div>`;
     // The day's drive in Google Maps, up beside the heading: one small button per leg (a long day or a ferry day has several)
     const legs = !stops.length ? [] : d.links && d.links.length ? d.links.map(l => ({ url: l.url, label: l.label })) : mapsLinks(d, isToday).map(l => ({ url: l.url, label: l.label.replace(' in Google Maps', '') }));
-    if (legs.length) h += `<div class="row wrap daymaps"><span class="small">Google Maps:</span>${legs.map(l => `<a class="btn btn-small" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`).join('')}</div>`;
-    if (shown !== todayIdx) h += `<button id="back" class="btn-small">Back to ${inTrip ? 'today' : 'the nearest trip day'}</button>`;
-    if (d.hol) h += `<div><span class="pill l1">${esc(d.hol)}: expect shops and tours closed or busy</span></div>`;
+    const past = shown < todayIdx || (!inTrip && d.date < todayIso);
+    const backBtn = shown !== todayIdx ? `<button id="back" class="btn-small" style="margin-left:auto">Back to ${inTrip ? 'today' : 'the nearest trip day'}</button>` : '';
+    if ((legs.length && !past) || backBtn) h += `<div class="row wrap daymaps">${legs.length && !past ? `<span class="small">Google Maps:</span>${legs.map(l => `<a class="btn btn-small" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`).join('')}` : ''}${backBtn}</div>`;
+    const holSaid = d.hol && !past && d.warns.some(w => String(w.msg).indexOf(d.hol) === 0);
+    if (d.hol && !holSaid) h += `<div><span class="pill l1">${esc(d.hol)}${past ? '' : ': expect shops and tours closed or busy'}</span></div>`;
 
     if (!stops.length) {
       h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">Nothing is planned on this day yet.</p>${canEdit() ? `<button id="eopen2" class="btn-main">Add stops to this day</button>` : ''}</div>`;
+    } else if (past) {
+      const nd = stops.filter(x => done[x.name]).length, tr = (store.tracks[d.date] || []), ph = (store.photos[d.date] || []).length;
+      const got = [nd ? `${nd} of ${stops.length} stops ticked off` : 'Nothing ticked off', tr.length ? `${tr.length} recorded ${tr.length === 1 ? 'activity' : 'activities'}` : '', ph ? `${ph} ${ph === 1 ? 'photo' : 'photos'}` : ''].filter(Boolean).join(' · ');
+      h += `<div class="hero"><div class="eyebrow">What happened</div><div class="name">${esc(title(d))}</div>
+        <p class="small" style="color:inherit;opacity:.85">${esc(got)}</p>${store.notes[d.date] ? `<p style="margin:0">${esc(store.notes[d.date])}</p>` : ''}
+        <div class="row"><a class="btn btn-light grow" href="#journal">Open the journal</a></div></div>`;
     } else if (!next) {
       h += `<div class="hero"><div class="eyebrow">Day done</div><div class="name">${esc(title(d))}</div>
         <div class="row"><button id="undo" class="btn-ghost grow">Untick everything</button></div></div>`;
@@ -542,11 +560,10 @@
       const isCamp = d.camp && next.name === d.camp.name;
       h += `<div class="hero"><div class="eyebrow">${isCamp ? 'Tonight' : 'Next stop'} · ${stops.indexOf(next) + 1} of ${stops.length}</div>
         <div class="name">${esc(next.name)}</div>`;
-      if (act && (act.dist || act.gain || act.hrs)) h += `<div class="stats">
+      if (act && (act.dist || act.gain || act.hrs) && realActs(d).length > 1) h += `<div class="stats">
         ${act.dist ? `<div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>` : ''}
         ${act.gain ? `<div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>` : ''}
         ${act.hrs ? `<div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div>` : ''}</div>`;
-      if (act && ROUTES[act.id]) h += `<a class="btn btn-light" data-route="${esc(ROUTES[act.id].file)}" href="routes/${esc(ROUTES[act.id].file)}" download="${esc(ROUTES[act.id].file)}">Route for your watch</a>`;
       const boats = d.ferry && act && /ferry/i.test(act.name) ? (d.links || []).filter(l => l.ferry) : [];
       if (boats.length) h += `<p class="small" style="color:inherit;opacity:.85">About ${hm(d.ferry)} on the ferry. Drive to the terminal of the one you are booked on.</p>`;
       else if (!next.drive) h += `<p class="small" style="color:inherit;opacity:.85">No drive needed: this starts from where the van already is.</p>`;
@@ -554,12 +571,12 @@
         <button class="btn-ghost" data-done="${esc(next.name)}">Done</button></div></div>`;
     }
 
-    h += `<div class="card"><div class="row spread"><h2>The whole day</h2><span class="pill l${d.level}">${LEVEL[d.level]}</span></div>
-      ${modesHtml([d])}`;
+    h += `<div class="card"><div class="row spread"><h2>${past ? 'The day as planned' : 'The whole day'}</h2><span class="pill l${d.level}">${lvl(d)}</span></div>
+      ${stops.length ? modesHtml([d]) : ''}`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
-    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
+    if (d.warns.length && !past) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
-    else if (DER && !d.live) h += `<p class="small">Driving time is an estimate until the road times are looked up, which needs signal.</p>`;
+    else if (DER && !d.live && !past && d.drive >= 5 / 60) h += `<p class="small">${navigator.onLine !== false && Date.now() - T0 > 30000 ? 'Driving time is an estimate.' : 'Driving time is an estimate until the road times are looked up, which needs signal.'}</p>`;
     if (stops.length) {
       h += `<ul class="stops">` + stops.map(s => {
         const a = d.acts.find(x => x.name === s.name), on = !!done[s.name];
@@ -630,24 +647,28 @@
 
   // ── Plan ─────────────────────────────────────────────
   const open = {};
-  let ovOpen = false;
-  function overviewHtml() { // the trip at a glance, worked out by the planner's rules
+  let ovOpen = '';
+  function overviewHtml() { // the trip at a glance, behind three buttons so the days come first
     let o = null; try { o = ENG.overview(); } catch (e) {}
-    if (!o) return '';
+    if (!o || !DER) return '';
     const real = o.book.filter(x => !x.missing), left = real.filter(x => !x.booked).length;
-    let h = `<div class="card"><div class="stats four"><div><div class="num">${Math.round(o.drive)} h</div><div class="lab">driving in all</div></div>
-      <div><div class="num">${o.hard}</div><div class="lab">hard days</div></div>
-      <div><div class="num">${o.N} · ${o.S}</div><div class="lab">days north · south</div></div>
-      <div><div class="num">${left}</div><div class="lab">still to book</div></div></div>`;
-    if (o.maxRun >= 3) h += `<ul class="warns"><li class="w">${o.maxRun} hard days in a row. Two or three is the most before a rest is needed, so think about a rest or drive day between them.</li></ul>`;
-    else if (o.totalHard > 10) h += `<ul class="warns"><li class="w">${o.totalHard} hard days across the trip. Make sure the rest days are spread out.</li></ul>`;
-    if (o.book.length) {
-      h += `<button id="ovbook" class="btn-small" aria-expanded="${ovOpen}">Booking list: ${real.length - left} of ${real.length} booked</button>`;
-      if (ovOpen) h += `<ul class="stops">` + o.book.map(x => x.missing
+    const tabBtn = (id, key, label) => `<button id="${id}" class="chip" aria-pressed="${ovOpen === key}" aria-expanded="${ovOpen === key}">${label}</button>`;
+    let h = `<div class="row wrap" style="gap:6px">${tabBtn('ovsum', 'sum', 'Overview')}${o.book.length ? tabBtn('ovbook', 'book', `Bookings: ${real.length - left} of ${real.length}`) : ''}${tabBtn('ovload', 'load', 'Load')}</div>`;
+    if (!ovOpen) return h;
+    h += `<div class="card">`;
+    if (ovOpen === 'sum') {
+      const big = DER.filter(d => d.level > 0).length, toGo = DER.slice(Math.max(todayIdx, 0)).reduce((t, d) => t + (d.drive || 0), 0);
+      let run = 0, best = 0, at = 0; DER.forEach((d, k) => { run = d.level > 0 ? run + 1 : 0; if (run > best) { best = run; at = k - run + 1; } });
+      h += `<div class="stats"><div><div class="num">${Math.round(o.drive)} h</div><div class="lab">driving, whole trip</div></div>
+        <div><div class="num">${big}</div><div class="lab">big or very big days</div></div>
+        <div><div class="num">${left}</div><div class="lab">still to book</div></div></div>
+        <p class="small">North Island ${o.N} ${o.N === 1 ? 'day' : 'days'} · South Island ${o.S} ${o.S === 1 ? 'day' : 'days'}.${inTrip && todayIdx > 0 ? ' Driving still to come: ' + hm(toGo) + '.' : ''}</p>`;
+      if (best >= 3) h += `<ul class="warns"><li class="w">${best} big days in a row, ${esc(dlabel(DER[at].date))} to ${esc(dlabel(DER[at + best - 1].date))}. Two or three is the most before a rest is needed, so think about an easy day between them. <button class="btn-small" data-jump="${at}">Show those days</button></li></ul>`;
+    } else if (ovOpen === 'book') {
+      h += `<h2>Bookings</h2><ul class="stops">` + o.book.map(x => x.missing
         ? `<li><div class="grow"><b>Cook Strait ferry</b><div class="small">Not in the plan yet. It needs booking well ahead in summer.</div></div></li>`
         : `<li><button class="tick" aria-pressed="${x.booked}" aria-label="${x.booked ? 'Mark as not booked' : 'Mark as booked'}: ${esc(x.name)}" data-ebooked="${esc(x.key)}">${x.booked ? '✓' : ''}</button><div class="grow"><b>${esc(x.name)}</b><div class="small">${esc(dlabel(TRIP.days[x.day].date))}${x.note ? ' · ' + esc(x.note) : ''}</div>${x.link ? `<a class="small" href="${esc(x.link)}" target="_blank" rel="noopener">Booking page</a>` : ''}</div></li>`).join('') + `</ul>`;
-    }
-    h += loadHtml();
+    } else h += loadHtml();
     return h + `</div>`;
   }
   // The load view: a bar per day, coloured by the same rule as the day's label, and a window that slides along
@@ -669,7 +690,7 @@
     winFix();
     const max = Math.max.apply(null, DER.map(d => d.total).concat(1)), col = ['var(--accent, #0F5C4A)', 'var(--warn-ink)', 'var(--crit-ink)'];
     const sizeBtn = n => `<button class="chip" data-wsize="${n}" aria-pressed="${win.n === n}">${n} days</button>`;
-    return `<h2 style="margin-top:14px">Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included. Drag the window along the trip, or pull its ends to make it longer or shorter.</p>
+    return `<h2>Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included. Drag the window along the trip, or pull its ends to make it longer or shorter.</p>
       <div class="row wrap" style="gap:6px">${[3, 5, 7, 14].map(sizeBtn).join('')}<button class="chip" id="whard">Hardest stretch</button></div>
       <div id="lbars" style="position:relative;display:flex;align-items:flex-end;gap:2px;height:84px;touch-action:pan-y;user-select:none;-webkit-user-select:none;margin:8px 11px">` +
       DER.map((d, i) => `<span title="${esc(dlabel(d.date))}" style="flex:1;min-width:0;border-radius:2px;height:${Math.max(4, Math.round(d.total / max * 100))}%;background:${col[d.level]};opacity:${i < todayIdx ? .45 : 1}"></span>`).join('') +
@@ -732,6 +753,12 @@
     if (OWN && T.hasHome()) h += `<button class="btn-small" data-topen="">Back to your own trip</button>`;
     return h + `<button id="tmenu" class="btn-small">Start or join another trip</button></div>`;
   }
+  function nightLine(d) { // in Move days: the night of this day, and what it was if the move changed it
+    const now = d.camp ? d.camp.name : '', was = nightWas[d.src];
+    if (!now && !was) return '';
+    const changed = was != null && was !== now;
+    return `<div class="small"${changed ? ' style="color:var(--warn-ink)"' : ''}>Night: ${esc(short(now) || 'none chosen')}${changed ? ' (was ' + esc(short(was) || 'none') + ')' : ''}</div>`;
+  }
   function planRow(s, extra) {
     const d = day(s), isT = inTrip && s === todayIdx;
     const sub = modeBits(d).join('  ');
@@ -742,7 +769,7 @@
     const moving = !!draft;
     let h = `<div class="row spread"><h1>Plan</h1>${moving || !canEdit() ? '' : `<button id="move" class="btn-small">Move days</button>`}</div>`;
     h += moving
-      ? `<p class="small">Tap ▲ or ▼ to slide a day earlier or later. Its stops and campsite go with it and the days between shift along. A walk over several days moves as one. Locked days are booked and stay put: tap the lock to free one. What you see is how the plan would look, and nothing changes until you lock it in.</p>`
+      ? `<p class="small">Tap ▲ or ▼ to slide a day earlier or later. Its stops go with it and the days between shift along. Where you sleep can change, so each day shows its night. A walk over several days moves as one. Booked days are locked and stay put: tap Locked to free one. Days already gone are not shown. Nothing changes until you lock it in.</p>`
       : `<p class="small">${N} days, ${esc(dlabel(TRIP.days[0].date))} to ${esc(dlabel(TRIP.days[N - 1].date))}. Tap a day to open it.</p>`;
     if (moving) {
       const o0 = lockedOrder();
@@ -752,10 +779,10 @@
         let rows = '';
         for (let p = u.start; p < u.start + u.len; p++) {
           const r = planRow(p, true), wasBooked = r.d.moved && r.d.acts.some(a => a.booked);
-          rows += `<div class="row" style="padding:6px 0">${r.top}</div>${wasBooked ? `<div class="small" style="color:var(--warn,#9a4a00)">Booked for ${esc(dlabel(TRIP.days[o0.indexOf(r.d.src)].date))}: change the booking too.</div>` : ''}${r.d.warns.filter(w => w.type === 'warn').map(w => `<div class="small">⚠ ${esc(warnText(w.msg))}</div>`).join('')}`;
+          rows += `<div class="row" style="padding:6px 0">${r.top}</div>${wasBooked ? `<div class="small" style="color:var(--warn,#9a4a00)">Booked for ${esc(dlabel(TRIP.days[o0.indexOf(r.d.src)].date))}: change the booking too.</div>` : ''}${nightLine(r.d)}${r.d.moved ? r.d.warns.filter(w => w.type === 'warn').map(w => `<div class="small">⚠ ${esc(warnText(w.msg))}</div>`).join('') : ''}`;
         }
         h += `<div class="dayrow"><div class="row" style="padding:10px 12px;align-items:flex-start">
-          <button class="btn-small" data-pin="${u.start}" aria-pressed="${u.pinned}" aria-label="${u.pinned ? 'Unlock' : 'Lock'} ${esc(label)}">${u.pinned ? '🔒' : '🔓'}</button>
+          <button class="btn-small" data-pin="${u.start}" aria-pressed="${u.pinned}" aria-label="${u.pinned ? 'Unlock' : 'Lock'} ${esc(label)}" style="min-width:74px">${u.pinned ? '🔒 Locked' : 'Free'}</button>
           <div class="grow">${rows}</div>
           ${u.pinned ? '' : `<span class="movers"><button data-up="${u.start}" aria-label="Move ${esc(label)} earlier" ${u.up ? '' : 'disabled'}>▲</button><button data-down="${u.start}" aria-label="Move ${esc(label)} later" ${u.down ? '' : 'disabled'}>▼</button></span>`}</div></div>`;
       }
@@ -765,7 +792,7 @@
     if (canEdit()) h += overviewHtml();
     for (let s = 0; s < N; s++) {
       const { d, isT, top } = planRow(s), past = s < todayIdx;
-      h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${LEVEL[d.level]}</span></button>`;
+      h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${lvl(d)}</span></button>`;
       if (open[s]) {
         h += `<div class="body">` + d.acts.map(a => `<div><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>`).join('') +
           (d.camp ? `<div><span class="small">Night</span><br><b>${esc(d.camp.name)}</b></div>` : '') +
@@ -950,20 +977,22 @@
 
   // ── Saving between phones ────────────────────────────
   // Every change is kept on this phone first, then sent when there is signal.
+  let sbusyAt = 0;
   let sbusy = false, sstate = { ok: false, at: 0, why: '' };
   function pillText() {
     if (!canSync()) return 'Copy of your trip · ' + dlabel((TRIP.copied || todayIso).slice(0, 10));
     const waiting = Object.keys(store.meta).filter(k => store.meta[k].d).length;
-    if (sbusy) return 'Syncing…';
+    if (navigator.onLine === false) return waiting ? 'No signal · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : 'No signal · saved on this phone';
+    if (sbusy) return waiting && Date.now() - sbusyAt > 6000 ? 'Weak signal · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : 'Syncing…';
     if (sstate.why === 'no_db') return 'Saved on this phone · sharing not switched on yet';
-    if (waiting) return 'Saved on this phone · ' + waiting + ' to send when there is signal';
+    if (waiting) return 'Saved on this phone · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting for signal';
     if (sstate.ok) return 'Saved and sent · ' + new Date(sstate.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return 'Saved on this phone';
   }
   function paintPill() { const el = document.getElementById('spill'); if (el) el.textContent = pillText(); }
   async function syncState() {
     if (!canSync() || sbusy) return;
-    sbusy = true; paintPill();
+    sbusy = true; sbusyAt = Date.now(); paintPill(); setTimeout(paintPill, 6500);
     let changed = false;
     try {
       await phReady;
@@ -1104,7 +1133,8 @@
     else if (b.id === 'tinvite') { const url = window.TRIPS.link(TRIP.phrase), msg = document.getElementById('tmsg');
       if (navigator.share) navigator.share({ title: TRIP.name, text: 'Join our trip in Trip companion', url }).catch(() => {});
       else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => { msg.textContent = 'Link copied.'; }, () => { msg.textContent = url; }); else msg.textContent = url; }
-    else if (b.id === 'ovbook') { ovOpen = !ovOpen; render(true); }
+    else if (b.id === 'ovbook' || b.id === 'ovsum' || b.id === 'ovload') { const k = { ovbook: 'book', ovsum: 'sum', ovload: 'load' }[b.id]; ovOpen = ovOpen === k ? '' : k; render(true); }
+    else if (ds.jump != null) { const k = +ds.jump; open[k] = true; ovOpen = ''; render(true); const el = document.getElementById('d' + k); if (el) el.scrollIntoView({ block: 'start' }); }
     else if (ds.ebooked != null) setKey('booked', ds.ebooked, !(ACT[ds.ebooked] || {}).booked);
     else if (b.id === 'cnew') { cform = { types: ['hike'], zone: day(shown).zone || (day(shown).acts[0] || {}).zone || ZONES.order[0] }; render(true); const f = document.getElementById('cform'); if (f) f.scrollIntoView({ block: 'start' }); }
     else if (ds.ctype != null) { readForm(); const t = cform.types = cform.types || [], i = t.indexOf(ds.ctype); if (i < 0) t.push(ds.ctype); else t.splice(i, 1); b.setAttribute('aria-pressed', i < 0); }
@@ -1125,7 +1155,7 @@
     else if (ds.done != null) { const dt = day(shown).date, m = store.done[dt] = store.done[dt] || {}; if (m[ds.done]) delete m[ds.done]; else m[ds.done] = true; touch('done|' + dt + '|' + ds.done); save(); if (ENG && dt === todayIso) readEngine(); render(true); }
     else if (ds.open != null) { open[ds.open] = !open[ds.open]; render(true); }
     else if (ds.go != null) { shown = +ds.go; if (draft) { endDraft(); planChanged(true); } go('today'); }
-    else if (b.id === 'move') { if (!canEdit()) return; ENG.draft.start(); readDraft(); readEngine(); render(false); }
+    else if (b.id === 'move') { if (!canEdit()) return; nightWas = {}; for (let q = 0; q < N; q++) { const x = day(q); nightWas[x.src] = x.camp ? x.camp.name : ''; } ENG.draft.start(); readDraft(); readEngine(); render(false); }
     else if (ds.up != null || ds.down != null) { ENG.draft.move(+(ds.up != null ? ds.up : ds.down), ds.up != null ? -1 : 1); readDraft(); readEngine(); render(true); }
     else if (ds.pin != null) { ENG.draft.pin(+ds.pin); readDraft(); readEngine(); render(true); }
     else if (b.id === 'lock') { // the new order, and the campsite choices exactly as the planner would carry them
@@ -1136,7 +1166,16 @@
         if (want !== have) { const key = dk(o[p]); store.ed.camp[key] = want === undefined ? null : want; touch('camp|' + key); } }
       save(); planChanged(true); render(false); }
     else if (b.id === 'discard') { endDraft(); planChanged(true); render(false); }
-    else if (b.id === 'reset') { store.order = null; touch(ORDER_KEY); save(); planChanged(true); render(false); }
+    else if (b.id === 'reset') {
+      let res = null;
+      try { ENG.draft.start(); const L = ENG.draft.order().length, cur = lockedOrder(), inv = []; for (let q = 0; q < L; q++) inv[cur[q]] = q;
+        if (inv.length === L && inv.every(v => v != null)) { ENG.draft.set(inv); res = ENG.draft.result(); } } catch (e) { res = null; }
+      endDraft();
+      store.order = null; touch(ORDER_KEY);
+      if (res) { const st = buildState();
+        for (let q = 0; q < N; q++) { const want = res.selectedCamp['day-' + q], have = st.selectedCamp['day-' + q];
+          if (want !== have) { const key = dk(q); store.ed.camp[key] = want === undefined ? null : want; touch('camp|' + key); } } }
+      save(); planChanged(true); render(false); }
     else if (b.id === 'mplaces') { showPlaces = !showPlaces; place = null; render(true); }
     else if (ds.mfilter != null) { efilter = ds.mfilter; render(true); }
     else if (ds.place != null) { place = ds.place; render(true); }
@@ -1348,7 +1387,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '31';
+  const APP_VERSION = '32';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

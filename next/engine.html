@@ -5898,6 +5898,7 @@ function checkFirstRun() {
         if (to !== undefined) { draft.order = moves.get(to); showDraft(); renderAll(); } },
       pin: function (start) { var u = draftUnits().find(function (x) { return x.start === start; }); if (!u) return; u.days.forEach(function (d) { draft.pins[d] = !u.pinned; }); showDraft(); renderAll(); },
       order: function () { return draft.order.slice(); },
+      set: function (o) { if (draft && o.length === draft.order.length) { draft.order = o.slice(); showDraft(); renderAll(); } },
       result: function () { return draftDays(); },
       end: function () { if (draft) { endDraft(); renderAll(); } }
     },
