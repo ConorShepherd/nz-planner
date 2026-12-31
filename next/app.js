@@ -312,6 +312,33 @@
     c.actHrs = parseFloat(g('cf-hrs').value) || 0; c.notes = g('cf-notes').value.trim(); c.link = g('cf-link').value.trim();
   }
 
+  // ── Routes to follow on a watch (next/routes, made from OpenStreetMap) ──
+  let ROUTES = {}, ROUTE_CREDIT = '';
+  const routeLine = {}; // file -> points for the map, once fetched
+  if (location.protocol !== 'file:') fetch('routes/routes.json').then(r => r.ok ? r.json() : null).then(j => {
+    if (!j) return;
+    ROUTE_CREDIT = j.credit || ''; (j.routes || []).forEach(r => { ROUTES[r.activity] = r; });
+    if (ready && !typingNow()) render(true);
+    // keep the files for the planned walks on the phone, so they open with no signal
+    const want = new Set(); for (let i = 0; i < N; i++) day(i).acts.forEach(a => { if (ROUTES[a.id]) want.add(ROUTES[a.id].file); });
+    [...want].reduce((p, f) => p.then(() => loadRoute(f)), Promise.resolve());
+  }).catch(() => {});
+  function loadRoute(file) {
+    if (routeLine[file]) return Promise.resolve();
+    return fetch('routes/' + file).then(r => r.ok ? r.text() : '').then(t => {
+      const pts = []; t.replace(/<trkpt lat="(-?[\d.]+)" lon="(-?[\d.]+)"/g, (m, la, lo) => { pts.push([+la, +lo]); return m; });
+      const step = Math.max(1, Math.ceil(pts.length / 250));
+      routeLine[file] = pts.filter((x, i) => i % step === 0 || i === pts.length - 1);
+    }).catch(() => {});
+  }
+  function routeHtml(a) {
+    const r = a && ROUTES[a.id]; if (!r) return '';
+    return `<div class="route"><a class="btn btn-small" href="routes/${esc(r.file)}" download="${esc(r.file)}">Route for your watch</a>
+      <div class="small">${esc([r.km ? km(r.km) : '', r.up != null ? r.up + ' m up' : '', r.returnsSameWay ? 'includes the walk back' : ''].filter(Boolean).join(' · '))}</div>
+      ${r.note ? `<div class="small"><b>Note:</b> ${esc(r.note)}</div>` : ''}
+      <details><summary>How to get it on the Garmin</summary><p>Tap the button to download the file. Open it with Garmin Connect, save it as a course, then choose Send to Device. A guide only: follow the track markers and check DOC alerts.</p><p class="small">${esc(ROUTE_CREDIT)}</p></details></div>`;
+  }
+
   // Everything to do on a day, in order: every planned activity (whether or not the van has to move
   // for it), then any other stop on the drive, such as where you sleep.
   function things(d) {
@@ -350,6 +377,7 @@
         <div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>
         <div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>
         <div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div></div>`;
+      if (act && ROUTES[act.id]) h += `<a class="btn btn-light" href="routes/${esc(ROUTES[act.id].file)}" download="${esc(ROUTES[act.id].file)}">Route for your watch</a>`;
       if (!next.drive) h += `<p class="small" style="color:inherit;opacity:.85">No drive needed: this starts from where the van already is.</p>`;
       h += `<div class="row">${next.c ? `<a class="btn btn-light grow" href="${esc(toHere(next.c))}" target="_blank" rel="noopener">Directions</a>` : ''}
         <button class="btn-ghost" data-done="${esc(next.name)}">Done</button></div></div>`;
@@ -370,6 +398,7 @@
         if (a) {
           inner += `<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>`;
           if (a.my) inner += `<div class="mine">${esc(a.my)}</div>`;
+          inner += routeHtml(a);
           if (a.notes) inner += `<details><summary>About this stop</summary><p>${esc(a.notes)}${a.notes.length >= 400 ? '…' : ''}</p></details>`;
         } else inner += `<div class="small">Where you sleep</div>`;
         return `<li><button class="tick" aria-pressed="${on}" aria-label="${on ? 'Untick' : 'Tick off'} ${esc(s.name)}" data-done="${esc(s.name)}">${on ? '✓' : ''}</button><div class="grow" style="display:flex;flex-direction:column;gap:6px">${inner}</div></li>`;
@@ -513,6 +542,13 @@
         <circle data-pick="${s}" cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${3.6 * u}" fill="transparent" style="cursor:pointer"/>`;
     }
     const ps = picked == null ? todayIdx : picked, d = day(ps);
+    let anyRoute = false;
+    if (zoom !== 'trip') for (let s2 = range[0]; s2 <= range[1]; s2++) day(s2).acts.forEach(a => {
+      const r = ROUTES[a.id]; if (!r) return;
+      const pts = routeLine[r.file];
+      if (!pts) { loadRoute(r.file).then(() => { if (tab === 'map' && routeLine[r.file] && routeLine[r.file].length) render(true); }); return; }
+      if (pts.length > 1) { anyRoute = true; svg += `<path d="${path(pts)}" fill="none" stroke="#7A3FC4" stroke-width="${0.55 * u}" stroke-dasharray="${1.2 * u} ${0.8 * u}" stroke-linejoin="round"/>`; }
+    });
     let shownPlaces = 0;
     if (showPlaces && canEdit()) {
       const on = plannedOn();
@@ -535,7 +571,7 @@
       ${showPlaces && canEdit() ? `<div class="chips" role="group" aria-label="Kind of place">` + FILTERS.map(o => `<button class="chip" data-mfilter="${o[0]}" aria-pressed="${efilter === o[0]}">${esc(o[1])}</button>`).join('') + `</div>
         <p class="small">${shownPlaces} places in view. Blue is not planned yet, green is already planned. Tap one, then add it to the day shown below. Zoom to This week or One day to spread them out.</p>` : ''}
       ${showPlaces && place && ACT[place] ? `<div class="card"><ul class="stops">${actRow(ACT[place], 9999, plannedOn()[place], false).replace('data-eadd=', 'data-madd=').replace('>Add</button>', `>Add to ${esc(dlabel(d.date))}</button>`)}</ul></div>` : ''}
-      <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span></div>
+      <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span>${anyRoute ? `<span><i class="rte"></i>Route to follow</span>` : ''}</div>${anyRoute ? `<p class="note">${esc(ROUTE_CREDIT)}</p>` : ''}
       <div class="card"><div class="row spread"><div class="grow"><span class="small">${esc(dlabel(d.date))}${ps === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b>
       <div class="small">${d.camp ? 'Night: ' + esc(d.camp.name) : ''}</div></div>
       <div class="row daynav"><button data-step="-1" aria-label="Previous day" ${ps ? '' : 'disabled'}>‹</button><button data-step="1" aria-label="Next day" ${ps < N - 1 ? '' : 'disabled'}>›</button></div></div>
@@ -892,7 +928,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '16';
+  const APP_VERSION = '17';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

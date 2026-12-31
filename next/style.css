@@ -132,3 +132,9 @@ h3.zone { margin: 14px 0 4px; font-size: 16px; }
 [data-eeve][aria-pressed="true"], [data-ebooked][aria-pressed="true"], #mplaces[aria-pressed="true"] { background: var(--accent-soft); }
 
 .filelink { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--muted); text-decoration: underline; }
+
+.route { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; margin-top: 4px; }
+.route details { font-size: 14px; }
+.route summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); font-weight: 600; cursor: pointer; }
+:root[data-theme="dark"] .route summary { color: var(--ink); }
+.legend i.rte { background: none; border-top: 2px dashed #7A3FC4; height: 0; }
