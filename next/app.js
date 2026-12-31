@@ -614,7 +614,7 @@
     if (!b) return;
     const ds = b.dataset;
     if (b.id === 'eopen' || b.id === 'eopen2') { editing = true; equery = ''; render(false); }
-    else if (b.id === 'edone') { editing = false; render(false); }
+    else if (b.id === 'edone') { editing = false; equery = ''; render(false); }
     else if (b.id === 'erevert') { const d = day(shown); delete store.plan[d.src]; touch('plan|' + d.src); save(); render(true); }
     else if (ds.eadd != null) { const d = day(shown), e = edOf(d); e.acts.push(ds.eadd); equery = ''; setEd(d, e); }
     else if (ds.erm != null) { const d = day(shown), e = edOf(d); e.acts.splice(+ds.erm, 1); setEd(d, e); }
@@ -722,7 +722,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '6';
+  const APP_VERSION = '7';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
