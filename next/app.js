@@ -8,7 +8,8 @@
   const view = document.getElementById('view');
 
   // ── Saved on this phone ──────────────────────────────
-  const KEY = 'tripnext-v1';
+  const OWN = TRIP.id || ''; // set for a trip started or joined in the app; empty for the trip built into this copy
+  const KEY = OWN ? 'tripnext-t-' + OWN : 'tripnext-v1', STATE = (OWN ? '/t/' + OWN : '') + '/state';
   let store = { done: {}, order: null, notes: {}, tracks: {}, photos: {}, garmin: { byDate: {}, last: 0 } };
   let canSave = true;
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) store = Object.assign(store, s); } catch (e) { canSave = false; }
@@ -17,6 +18,7 @@
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   if (!store.dev) store.dev = newId();
   if (!store.plan) store.plan = {};
+  if (TRIP.me && (!store.who || store.who[store.dev] !== TRIP.me)) { store.who = store.who || {}; store.who[store.dev] = TRIP.me; store.meta = store.meta || {}; store.meta['who|' + store.dev] = { t: Date.now(), d: 1 }; }
   if (!store.ed) store.ed = { sched: {}, camp: {}, eve: {}, custom: {}, unote: {}, booked: {} };
   const ED = ['sched', 'camp', 'eve', 'custom', 'unote', 'booked'];
   if (!store.meta) store.meta = {};
@@ -71,6 +73,7 @@
     const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
     if (kind === 'done') return (store.done[d] && store.done[d][id]) ? true : null;
     if (kind === 'note') return store.notes[d] || null;
+    if (kind === 'who') return (store.who && store.who[d]) || null;
     if (kind === 'order') return k === ORDER_KEY ? (store.order || null) : null;
     if (kind === 'full') return store.fullTxt ? JSON.parse(store.fullTxt) : null;
     if (ED.includes(kind)) { const v = store.ed[kind][rest.length ? d + '|' + id : d]; return v === undefined ? null : { v }; }
@@ -82,6 +85,8 @@
     const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
     if (kind === 'done') { const m = store.done[d] = store.done[d] || {}; if (v) m[id] = true; else delete m[id]; }
     else if (kind === 'note') { if (v) store.notes[d] = v; else delete store.notes[d]; }
+    else if (kind === 'who') { store.who = store.who || {}; if (v) store.who[d] = String(v).slice(0, 40); else delete store.who[d]; }
+    else if (kind === 'base') { /* the trip's settings, read when the trip is opened */ }
     else if (kind === 'order') { if (k === ORDER_KEY) { store.order = Array.isArray(v) && v.length === N ? v : null; planChanged(); } }
     else if (ED.includes(kind)) { const key = rest.length ? d + '|' + id : d; if (v && 'v' in v) store.ed[kind][key] = v.v; else delete store.ed[kind][key]; planChanged(); }
     else if (kind === 'full') { if (v) store.fullTxt = JSON.stringify(v); }
@@ -592,6 +597,18 @@
       <p class="small">${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
     return h;
   }
+  function tripsHtml() { // which trip this is, who is on it, how to invite someone, and the way to other trips
+    const T = window.TRIPS, names = Object.values(store.who || {}).filter(Boolean);
+    let h = `<div class="card"><h2>${esc(OWN ? TRIP.name || 'This trip' : 'Your trip')}</h2>`;
+    if (OWN) {
+      if (names.length) h += `<p class="small">On this trip: ${esc(names.join(', '))}.</p>`;
+      h += `<p class="small">To bring someone in, send them the link or tell them the phrase. Anyone with it can see and change this trip.</p>
+        <p><b style="user-select:all">${esc(TRIP.phrase)}</b></p><button id="tinvite" class="btn-small">Share the invite link</button><p class="small" role="status" id="tmsg"></p>`;
+    }
+    T.list().filter(t => t.id !== OWN).forEach(t => { h += `<button class="btn-small" data-topen="${esc(t.id)}">Switch to ${esc(t.name)}</button>`; });
+    if (OWN && T.hasHome()) h += `<button class="btn-small" data-topen="">Back to your own trip</button>`;
+    return h + `<button id="tmenu" class="btn-small">Start or join another trip</button></div>`;
+  }
   function planRow(s, extra) {
     const d = day(s), isT = inTrip && s === todayIdx;
     const sub = [d.km ? km(d.km) : '', d.gain ? d.gain + ' m' : '', d.drive ? hm(d.drive) + ' drive' : ''].filter(Boolean).join(' · ');
@@ -634,6 +651,7 @@
       h += `</div>`;
     }
     if (store.order) h += `<button id="reset" class="btn-small">Put the days back in their original order</button>`;
+    h += tripsHtml();
     view.innerHTML = h;
   }
 
@@ -811,7 +829,7 @@
   // Every change is kept on this phone first, then sent when there is signal.
   let sbusy = false, sstate = { ok: false, at: 0, why: '' };
   function pillText() {
-    if (!canSync()) return 'Copy of your trip · ' + dlabel(TRIP.copied.slice(0, 10));
+    if (!canSync()) return 'Copy of your trip · ' + dlabel((TRIP.copied || todayIso).slice(0, 10));
     const waiting = Object.keys(store.meta).filter(k => store.meta[k].d).length;
     if (sbusy) return 'Syncing…';
     if (sstate.why === 'no_db') return 'Saved on this phone · sharing not switched on yet';
@@ -828,7 +846,7 @@
       await phReady;
       if (Object.keys(store.meta).some(k => store.meta[k].d && k.startsWith('sched|'))) { // hear the other phone's changes to the days first, so both sets of edits are kept
         let more = true;
-        while (more) { const j = await api('/state', 60000, { since: store.seq, changes: [] }); (j.entries || []).forEach(e => { if (take(e)) changed = true; }); store.seq = j.seq; more = !!j.more; }
+        while (more) { const j = await api(STATE, 60000, { since: store.seq, changes: [] }); (j.entries || []).forEach(e => { if (take(e)) changed = true; }); store.seq = j.seq; more = !!j.more; }
       }
       const dirty = Object.keys(store.meta).filter(k => store.meta[k].d && valueOf(k) !== undefined);
       const small = dirty.filter(k => !k.startsWith('photo|'));
@@ -837,7 +855,7 @@
         const sentAt = {}; keys.forEach(k => { sentAt[k] = store.meta[k].t; });
         let changes = keys.map(k => ({ k, v: valueOf(k), t: store.meta[k].t, by: store.dev })), more = true;
         while (more) {
-          const j = await api('/state', 60000, { since: store.seq, changes });
+          const j = await api(STATE, 60000, { since: store.seq, changes });
           changes = [];
           (j.entries || []).forEach(e => { if (take(e)) changed = true; });
           store.seq = j.seq; more = !!j.more;
@@ -855,7 +873,7 @@
   let jmsg = {};
   function renderJournal() {
     let h = `<h1>Journal</h1><p class="small">What really happened, newest first.${canSync() ? ' Notes, photos and tracks are shared with the other phone.' : ' Notes, photos and tracks are kept on this phone only.'}</p>`;
-    if (canSync()) h += `<div class="card" id="gbox">${gBox()}</div>`;
+    if (canSync() && !OWN) h += `<div class="card" id="gbox">${gBox()}</div>`;
     const last = Math.min(todayIdx, N - 1);
     for (let s = last; s >= 0; s--) {
       const d = day(s), tr = store.tracks[d.date] || [], gw = (store.garmin.byDate[d.date] || []).slice().sort((a, b) => String(a.start || a.startUtc || '').localeCompare(String(b.start || b.startUtc || ''))), ph = store.photos[d.date] || [], done = doneSet(d);
@@ -871,7 +889,7 @@
         ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
     }
     view.innerHTML = h;
-    if (canSync() && !gstate.busy && Date.now() - store.garmin.last > 60 * 60 * 1000 && !(store.garmin.wait > Date.now()) && !gstate.msg) syncGarmin();
+    if (canSync() && !OWN && !gstate.busy && Date.now() - store.garmin.last > 60 * 60 * 1000 && !(store.garmin.wait > Date.now()) && !gstate.msg) syncGarmin();
   }
   function parseGpx(text, fname) {
     const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -954,6 +972,11 @@
     else if (ds.ecamp != null) setKey('camp', dk(day(shown).src), +ds.ecamp);
     else if (ds.eeve != null) { const d = day(shown); setKey('eve', dk(d.src), !d.eve); }
     else if (ds.bar != null) { const i = +ds.bar; ovSel = !ovSel || ovSel[0] !== ovSel[1] ? [i, i] : [Math.min(ovSel[0], i), Math.max(ovSel[0], i)]; render(true); }
+    else if (ds.topen != null) window.TRIPS.open(ds.topen);
+    else if (b.id === 'tmenu') window.TRIPS.menu();
+    else if (b.id === 'tinvite') { const url = window.TRIPS.link(TRIP.phrase), msg = document.getElementById('tmsg');
+      if (navigator.share) navigator.share({ title: TRIP.name, text: 'Join our trip in Trip companion', url }).catch(() => {});
+      else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => { msg.textContent = 'Link copied.'; }, () => { msg.textContent = url; }); else msg.textContent = url; }
     else if (b.id === 'ovbook') { ovOpen = !ovOpen; render(true); }
     else if (ds.ebooked != null) setKey('booked', ds.ebooked, !(ACT[ds.ebooked] || {}).booked);
     else if (b.id === 'cnew') { cform = { types: ['hike'], zone: day(shown).zone || (day(shown).acts[0] || {}).zone || ZONES.order[0] }; render(true); const f = document.getElementById('cform'); if (f) f.scrollIntoView({ block: 'start' }); }
@@ -1040,50 +1063,165 @@
   }
   } // main
 
-  // ── Unlocking ────────────────────────────────────────
-  // On its own address the trip is stored encrypted (data.js holds TRIP_ENC).
-  // The passphrase is asked for once and kept on this phone.
-  const PASS_KEY = 'tripnext-pass';
+  // ── Opening a trip ───────────────────────────────────
+  // Two kinds of trip. The one built into this copy is stored encrypted in data.js and opened with its
+  // passphrase. A trip started in the app has a phrase of four words and a number; the phrase becomes the
+  // trip's id and its key on the sync server, where each trip's entries are kept apart from every other's.
+  const PASS_KEY = 'tripnext-pass', CUR_KEY = 'tripnext-current', TRIPS_KEY = 'tripnext-trips';
+  const SYNC = 'https://trip-companion-sync-k7q2.onrender.com';
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const tidy = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const hex = buf => Array.from(new Uint8Array(buf)).map(x => x.toString(16).padStart(2, '0')).join('');
+  const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
+  const esc0 = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const tripList = () => { try { return JSON.parse(ls.get(TRIPS_KEY) || '[]'); } catch (e) { return []; } };
+  const linkFor = phrase => location.origin + location.pathname + '#join=' + tidy(phrase).replace(/ /g, '-');
+  window.TRIPS = {
+    list: tripList, hasHome: () => !!ls.get(PASS_KEY), link: linkFor,
+    open: id => { if (id) ls.set(CUR_KEY, id); else ls.del(CUR_KEY); location.hash = ''; location.reload(); },
+    menu: () => { ls.set(CUR_KEY, 'menu'); location.hash = ''; location.reload(); }
+  };
+  async function baseKey(pass) { return crypto.subtle.importKey('raw', new TextEncoder().encode(tidy(pass)), 'PBKDF2', false, ['deriveKey', 'deriveBits']); }
+  const bitsOf = (base, salt, n) => crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 250000, hash: 'SHA-256' }, base, n).then(hex);
   async function unlock(pass) {
-    const E = window.TRIP_ENC, enc = new TextEncoder();
-    const base = await crypto.subtle.importKey('raw', enc.encode(tidy(pass)), 'PBKDF2', false, ['deriveKey', 'deriveBits']);
+    const E = window.TRIP_ENC, base = await baseKey(pass);
     const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(E.salt), iterations: E.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(E.iv) }, key, b64(E.ct));
     // A second value from the same passphrase proves to the sync server that this phone may ask for workouts.
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode('trip-companion-sync-v1'), iterations: 250000, hash: 'SHA-256' }, base, 256);
-    window.TRIP_SYNC_TOKEN = Array.from(new Uint8Array(bits)).map(x => x.toString(16).padStart(2, '0')).join('');
+    window.TRIP_SYNC_TOKEN = await bitsOf(base, 'trip-companion-sync-v1', 256);
     return JSON.parse(new TextDecoder().decode(plain));
   }
-  function askPass(msg) {
-    const v = document.getElementById('view');
+  async function derive(phrase) { const base = await baseKey(phrase); return { id: await bitsOf(base, 'trip-companion-id-v1', 128), token: await bitsOf(base, 'trip-companion-sync-v1', 256) }; }
+  async function call(path, token, body) { // the free server sleeps when idle, so keep trying for a while
+    const until = Date.now() + 90000;
+    for (;;) {
+      try {
+        const r = await fetch(SYNC + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 502 || r.status === 503) throw new TypeError('waking');
+        if (!r.ok) { const e = new Error(j.message || ''); e.code = j.error || 'http_' + r.status; throw e; }
+        return j;
+      } catch (e) {
+        if (!(e instanceof TypeError) || Date.now() > until || navigator.onLine === false) throw e;
+        const m = document.getElementById('smsg'); if (m) m.textContent = 'The server is waking up. This can take a minute…';
+        await new Promise(r => setTimeout(r, 5000));
+      }
+    }
+  }
+  function makeTrip(base, t) { // a trip in the shape the app expects, before the planner's rules have filled the days in
+    const c = base.tripConfig, days = [], [y, m, d] = c.startDate.split('-').map(Number);
+    for (let i = 0; i < c.numDays; i++) {
+      const dt = new Date(Date.UTC(y, m - 1, d + i)).toISOString().slice(0, 10);
+      days.push({ i, date: dt, fly: i === c.numDays - 1, acts: [], zone: null, camp: null, drive: 0, ferry: 0, total: 0, gain: 0, km: 0, level: 0, hol: null, from: null, stops: [] });
+    }
+    return { cfg: c, days, state: base, gen: 1, id: t.id, name: c.tripName || t.name || 'Trip', phrase: t.phrase, me: t.me || '', copied: new Date().toISOString() };
+  }
+  async function openOwn(t) { // t: { id, phrase, name, me }
+    const d = await derive(t.phrase);
+    let base = null; try { base = JSON.parse(ls.get('tripnext-base-' + d.id) || 'null'); } catch (e) {}
+    if (!base) {
+      let since = 0, more = true;
+      while (more && !base) { const j = await call('/t/' + d.id + '/state', d.token, { since, changes: [] }); const e = (j.entries || []).find(x => x.k === 'base'); if (e) base = e.v; since = j.seq; more = !!j.more; }
+      if (!base || !base.tripConfig) { const e = new Error(''); e.code = 'no_trip'; throw e; }
+      ls.set('tripnext-base-' + d.id, JSON.stringify(base));
+    }
+    const rec = { id: d.id, phrase: tidy(t.phrase), name: base.tripConfig.tripName || 'Trip', me: t.me || '' };
+    ls.set(TRIPS_KEY, JSON.stringify(tripList().filter(x => x.id !== d.id).concat(rec))); ls.set(CUR_KEY, d.id);
+    window.TRIP_SYNC_TOKEN = d.token; window.TRIP = makeTrip(base, rec);
+    document.getElementById('tabs').hidden = false; main();
+  }
+  const WORDS = 'able acid aged also area army away baby back ball band bank base bath bear beat been beer bell belt best bill bird blow blue boat body bomb bond bone book boom born boss both bowl bulk burn bush busy cafe cake call calm came camp card care case cash cast cell chat chip city club coal coat code cold come cook cool cope copy core cost crew crop dark data date dawn days dead deal dean dear debt deep deny desk dial diet disc disk does done door dose down draw drew drop drug dual duke dust duty each earn ease east easy edge else even ever evil exit face fact fail fair fall farm fast fate fear feed feel feet fell felt file fill film find fine fire firm fish five flat flow food foot ford form fort four free from fuel full fund gain game gate gave gear gene gift girl give glad goal goes gold golf gone good grew grey grow gulf hair half hall hand hang hard harm hate have head hear heat held hell help here hero high hill hire hold hole holy home hope host hour huge hung hunt hurt idea inch into iron item jack jane jean john join jump jury just keen keep kent kept kick kind king knee knew know lack lady laid lake land lane last late lead left less life lift like line link list live load loan lock logo long look lord lose loss lost love luck made mail main make male many mark mass matt meal mean meat meet menu mere mike mile milk mill mind mine miss mode mood moon more most move much must name navy near neck need news next nice nick nine none nose note okay once only onto open oral over pace pack page paid pain pair palm park part pass past path peak pick pink pipe plan play plot plug plus poll pool poor port post pull pure push race rail rain rank rare rate read real rear rely rent rest rice rich ride ring rise risk road rock role roll roof room root rose rule rush ruth safe said sake sale salt same sand save seat seed seek seem seen self sell send sent ship shop shot show shut sick side sign site size skin slip slow snow soft soil sold sole some song soon sort soul spot star stay step stop such suit sure take tale talk tall tank tape task team tech tell tend term test text than that them then they thin this thus till time tiny told toll tone tony took tool tour town tree trip true tune turn twin type unit upon used user vary vast very vice view vote wage wait wake walk wall want ward warm wash wave ways weak wear week well went were west what when whom wide wife wild will wind wine wing wire wise wish with wood word wore work yard yeah year your zero zone'.split(' ').filter(w => !/^(dead|evil|hell|hate|bomb|drug|sick|pain|harm|hurt|debt|fail|jack|jane|jean|john|kent|matt|mike|nick|ruth|tony|dean|duke|lord|lady|girl|male|wife|baby|army|navy|kick|poor|weak|fear|lose|loss|lost|deny|burn|risk)$/.test(w));
+  function newPhrase() { const r = new Uint32Array(5); crypto.getRandomValues(r); return [0, 1, 2, 3].map(i => WORDS[r[i] % WORDS.length]).join(' ') + ' ' + (100 + r[4] % 900); }
+  const field = 'font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink);width:100%;box-sizing:border-box';
+  const AIRPORTS = [['AKL', 'Auckland'], ['WLG', 'Wellington'], ['CHC', 'Christchurch'], ['ZQN', 'Queenstown']];
+  function startScreen(o) { // o: { msg, join (a phrase from an invite link), form ('new') }
+    o = o || {};
+    const v = document.getElementById('view'), list = tripList(), home = !!ls.get(PASS_KEY);
     document.getElementById('tabs').hidden = true;
-    v.innerHTML = `<h1>Trip companion</h1><p>This copy of the trip is locked. Type the passphrase once and this phone remembers it.</p>
-      <form id="unlock" class="card"><label for="pass"><b>Passphrase</b></label>
-      <input id="pass" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
-      <button class="btn-main" type="submit">Open the trip</button><p class="small" role="status" id="passmsg">${msg || ''}</p></form>`;
-    document.getElementById('unlock').addEventListener('submit', e => {
+    let h = `<h1>Trip companion</h1>`;
+    if (o.done) {
+      h += `<div class="card"><h2>${esc0(o.done.name)} is ready</h2><p>This is the trip's phrase. Anyone who has it can see and change the trip, so share it only with the people coming.</p>
+        <p style="font-size:1.3em"><b style="user-select:all">${esc0(o.done.phrase)}</b></p><p class="small">Send this link to bring someone in. They will be asked for their name.</p>
+        <p class="small" style="word-break:break-all;user-select:all">${esc0(linkFor(o.done.phrase))}</p>
+        <button id="sshare" class="btn-small">Share the invite link</button><button id="sgo" class="btn-main">Open the trip</button><p class="small" role="status" id="smsg"></p></div>`;
+    } else if (o.form === 'new') {
+      const today = new Date().toISOString().slice(0, 10);
+      h += `<form id="snew" class="card"><h2>Start a new trip</h2>
+        <label class="small" for="n-name">Trip name</label><input id="n-name" style="${field}" maxlength="40" value="New Zealand road trip" required>
+        <label class="small" for="n-me">Your name</label><input id="n-me" style="${field}" maxlength="30" autocomplete="given-name" required>
+        <label class="small" for="n-start">First day</label><input id="n-start" type="date" style="${field}" value="${today}" required>
+        <label class="small" for="n-days">Number of days, counting the day you fly home</label><input id="n-days" type="number" min="2" max="120" value="21" style="${field}" required>
+        <label class="small" for="n-in">Where the trip starts</label><select id="n-in" style="${field}">${AIRPORTS.map(a => `<option value="${a[0]}">${a[1]}</option>`).join('')}</select>
+        <label class="small" for="n-out">Where you fly home from</label><select id="n-out" style="${field}">${AIRPORTS.map(a => `<option value="${a[0]}" ${a[0] === 'CHC' ? 'selected' : ''}>${a[1]}</option>`).join('')}</select>
+        <label class="small" for="n-flight">Flight home leaves at (optional)</label><input id="n-flight" type="time" style="${field}">
+        <label class="row" style="gap:10px"><input id="n-sc" type="checkbox" style="width:22px;height:22px"> <span>The van is certified self-contained</span></label>
+        <button class="btn-main" type="submit">Create the trip</button><button type="button" id="sback">Back</button><p class="small" role="status" id="smsg"></p></form>`;
+    } else {
+      if (o.msg) h += `<p class="note" role="status">${esc0(o.msg)}</p>`;
+      if (home || list.length) h += `<div class="card"><h2>Trips on this phone</h2>${home ? `<button class="btn-main" data-sopen="">Your own trip</button>` : ''}${list.map(t => `<button class="${home ? 'btn-small' : 'btn-main'}" data-sopen="${esc0(t.id)}">${esc0(t.name)}</button>`).join('')}</div>`;
+      h += `<form id="sjoin" class="card"><h2>Join a trip</h2><p class="small">Type the trip's phrase, or open the invite link you were sent.</p>
+        <label class="small" for="j-phrase">Trip phrase</label><input id="j-phrase" style="${field}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc0(o.join || '')}" required>
+        <label class="small" for="j-me">Your name</label><input id="j-me" style="${field}" maxlength="30" autocomplete="given-name" value="${esc0(o.me || '')}">
+        <button class="btn-main" type="submit">Join</button><p class="small" role="status" id="smsg"></p></form>
+        <div class="card"><h2>Start a new trip</h2><p class="small">Set the dates and where you start and finish, then build the days from the planner's list of walks, paddles and campsites. You get a phrase to share with whoever is coming.</p><button id="snewgo" class="btn-main">Start a new trip</button></div>`;
+    }
+    v.innerHTML = h; v.scrollTop = 0;
+    const say = t => { const m = document.getElementById('smsg'); if (m) m.textContent = t; };
+    const why = e => e.code === 'no_trip' ? 'No trip has that phrase. Check the words and the number.' : e.code === 'locked' ? 'That phrase did not open the trip.' : e.code === 'slow_down' || e.code === 'full' ? (e.message || 'The server is busy. Try again later.') : 'Could not reach the server. Check the signal and try again.';
+    v.querySelectorAll('[data-sopen]').forEach(b => b.addEventListener('click', () => window.TRIPS.open(b.dataset.sopen)));
+    const on = (id, ev, f) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, f); };
+    on('snewgo', 'click', () => startScreen({ form: 'new' }));
+    on('sback', 'click', () => startScreen());
+    on('sgo', 'click', () => window.TRIPS.open(o.done.id));
+    on('sshare', 'click', () => { const url = linkFor(o.done.phrase);
+      if (navigator.share) navigator.share({ title: o.done.name, text: 'Join our trip in Trip companion', url }).catch(() => {});
+      else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => say('Link copied.'), () => say('Copy the link above.')); else say('Copy the link above.'); });
+    on('sjoin', 'submit', e => {
       e.preventDefault();
-      const pass = document.getElementById('pass').value;
-      document.getElementById('passmsg').textContent = 'Opening…';
-      tryPass(pass, true);
+      const phrase = document.getElementById('j-phrase').value, me = document.getElementById('j-me').value.trim();
+      if (!tidy(phrase)) return;
+      say('Opening…');
+      const builtIn = () => (window.TRIP_ENC ? unlock(phrase).then(t => { ls.set(PASS_KEY, tidy(phrase)); ls.del(CUR_KEY); window.TRIP = t; document.getElementById('tabs').hidden = false; main(); }) : Promise.reject(new Error('')));
+      // The trip built into this copy opens without the server; anything else is looked up there.
+      builtIn().catch(() => { if (!me) { say('Add your name so the others know who joined.'); return; } return openOwn({ phrase, me }).catch(e2 => say(why(e2))); });
+    });
+    on('snew', 'submit', async e => {
+      e.preventDefault();
+      const val = id => document.getElementById(id).value, city = c => (AIRPORTS.find(a => a[0] === c) || [])[1];
+      const numDays = Math.max(2, Math.min(120, Math.round(+val('n-days') || 0))), name = val('n-name').trim() || 'Trip', me = val('n-me').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(val('n-start')) || !me) { say('Fill in your name and the first day.'); return; }
+      const base = { tripConfig: { startDate: val('n-start'), numDays, arrivalAirport: val('n-in'), arrivalNote: 'Arrive ' + city(val('n-in')) + ': pick up campervan', flightTime: val('n-flight') || '', flightDest: '', startAirport: val('n-out'),
+        camperNote: 'Return campervan in ' + city(val('n-out')), tripName: name, niTargetDays: Math.round(numDays * 18 / 44), selfContained: document.getElementById('n-sc').checked, lockedDays: {}, region: 'nz', timeZone: 'Pacific/Auckland' },
+        scheduled: {}, driveEve: {}, selectedCamp: {}, customActivities: [], userNotes: {}, booked: {} };
+      say('Creating the trip…');
+      try {
+        let phrase, d, made = false;
+        for (let k = 0; k < 3 && !made; k++) { phrase = newPhrase(); d = await derive(phrase); try { made = !(await call('/t/' + d.id + '/start', d.token, {})).existed; } catch (x) { if (x.code !== 'taken') throw x; } }
+        if (!made) throw new Error('');
+        await call('/t/' + d.id + '/state', d.token, { since: 0, changes: [{ k: 'base', v: base, t: Date.now(), by: 'setup' }] });
+        ls.set('tripnext-base-' + d.id, JSON.stringify(base));
+        ls.set(TRIPS_KEY, JSON.stringify(tripList().concat({ id: d.id, phrase, name, me })));
+        startScreen({ done: { id: d.id, phrase, name } });
+      } catch (x) { say(why(x)); }
     });
   }
-  function tryPass(pass, typed) {
-    unlock(pass).then(t => {
-      try { localStorage.setItem(PASS_KEY, tidy(pass)); } catch (e) {}
-      window.TRIP = t; document.getElementById('tabs').hidden = false; main();
-    }).catch(() => askPass(typed ? 'That passphrase did not open it. Check the words and try again.' : ''));
+  function tryPass(pass) {
+    unlock(pass).then(t => { window.TRIP = t; document.getElementById('tabs').hidden = false; main(); }).catch(() => { ls.del(PASS_KEY); startScreen(); });
   }
-  if (window.TRIP) main();
-  else if (window.TRIP_ENC && window.crypto && crypto.subtle) {
-    let saved = null; try { saved = localStorage.getItem(PASS_KEY); } catch (e) {}
-    if (saved) tryPass(saved, false); else askPass('');
-  } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
+  (function boot() {
+    if (!(window.crypto && crypto.subtle)) { document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>This browser is too old to open a trip safely. Try a current version of Chrome or Safari.</p>'; return; }
+    const jm = /^#join=([a-z0-9-]{8,80})$/i.exec(location.hash || '');
+    if (jm) { history.replaceState(null, '', location.pathname); return startScreen({ join: jm[1].replace(/-/g, ' ') }); }
+    const cur = ls.get(CUR_KEY), rec = cur && tripList().find(t => t.id === cur);
+    if (cur === 'menu') { ls.del(CUR_KEY); return startScreen(); }
+    if (rec) return openOwn(rec).catch(() => startScreen({ msg: 'Could not open ' + rec.name + ' just now. Check the signal and try again.' }));
+    if (window.TRIP) return main();
+    const saved = window.TRIP_ENC && ls.get(PASS_KEY);
+    if (saved) tryPass(saved); else startScreen();
+  })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '21';
+  const APP_VERSION = '22';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

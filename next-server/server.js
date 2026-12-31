@@ -200,7 +200,10 @@ const sslFor = url => (/sslmode=require|\.render\.com|\.neon\.tech/.test(url) ? 
 const SCHEMA = `create sequence if not exists entries_seq;
   create table if not exists entries (k text primary key, v jsonb, t bigint not null, by text, seq bigint not null);
   create table if not exists kv (name text primary key, v jsonb);
-  create index if not exists entries_seq_idx on entries (seq);`;
+  create index if not exists entries_seq_idx on entries (seq);
+  create table if not exists trips (id text primary key, hash text not null, made bigint not null);
+  create table if not exists tentries (trip text not null, k text not null, v jsonb, t bigint not null, by text, seq bigint not null, primary key (trip, k));
+  create index if not exists tentries_seq_idx on tentries (trip, seq);`;
 // The lasting database is NEON_DATABASE_URL when it is set; otherwise the first one (DATABASE_URL).
 // The first time the lasting one is used and found empty, everything is copied across from the first,
 // keeping each entry's number, so phones carry on exactly where they were. The first is only read.
@@ -245,25 +248,61 @@ async function readBody(req, max) {
   for await (const c of req) { size += c.length; if (size > max) throw problem(413, 'too_big', 'That change is too large to save.'); parts.push(c); }
   try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch (e) { throw problem(400, 'bad_json', 'The request was not readable.'); }
 }
-async function syncState(body) {
+// trip: undefined for the first trip (table entries, untouched by anything else), or the id of a trip started
+// in the app, whose entries live in their own table and can never be read or written through another trip.
+async function syncState(body, trip) {
   const p = await db();
   const changes = Array.isArray(body.changes) ? body.changes : [];
   if (changes.length > 500) throw problem(400, 'too_many', 'Too many changes at once.');
+  if (trip && changes.length) {
+    const used = Number((await p.query('select coalesce(sum(octet_length(v::text)), 0) as n from tentries where trip = $1', [trip])).rows[0].n);
+    if (used > TRIP_MAX_BYTES) throw problem(413, 'trip_full', 'This trip has used all its space on the server.');
+  }
   for (const c of changes) {
     if (typeof c.k !== 'string' || !c.k || c.k.length > 300 || typeof c.t !== 'number' || !isFinite(c.t)) throw problem(400, 'bad_change', 'A change was not readable.');
     const t = Math.min(Math.round(c.t), Date.now() + 5 * 60 * 1000); // a phone with a fast clock can't lock a key forever
-    await p.query(`insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, nextval('entries_seq'))
-      on conflict (k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where entries.t < excluded.t`,
-      [c.k, JSON.stringify(c.v === undefined ? null : c.v), t, String(c.by || '').slice(0, 40)]);
+    const v = JSON.stringify(c.v === undefined ? null : c.v), by = String(c.by || '').slice(0, 40);
+    if (trip) await p.query(`insert into tentries (trip, k, v, t, by, seq) values ($1, $2, $3, $4, $5, nextval('entries_seq'))
+      on conflict (trip, k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where tentries.t < excluded.t`, [trip, c.k, v, t, by]);
+    else await p.query(`insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, nextval('entries_seq'))
+      on conflict (k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where entries.t < excluded.t`, [c.k, v, t, by]);
   }
   const since = Number(body.since) || 0;
-  const { rows } = await p.query('select k, v, t, by, seq, octet_length(v::text) as size from entries where seq > $1 order by seq limit 400', [since]);
+  const { rows } = trip
+    ? await p.query('select k, v, t, by, seq, octet_length(v::text) as size from tentries where trip = $1 and seq > $2 order by seq limit 400', [trip, since])
+    : await p.query('select k, v, t, by, seq, octet_length(v::text) as size from entries where seq > $1 order by seq limit 400', [since]);
   const out = []; let bytes = 0, more = rows.length === 400;
   for (const r of rows) {
     if (out.length && bytes + Number(r.size) > 1500000) { more = true; break; }
     bytes += Number(r.size); out.push({ k: r.k, v: r.v, t: Number(r.t), by: r.by, seq: Number(r.seq) });
   }
   return { seq: out.length ? out[out.length - 1].seq : since, more, entries: out };
+}
+
+// Trips started in the app. The app turns the trip's phrase into an id and a token; the server keeps only the
+// token's hash. Free database, so the numbers are capped.
+const TRIP_MAX = 200, TRIP_MAX_BYTES = 30 * 1024 * 1024, started = [];
+const hashOf = tok => crypto.createHash('sha256').update(tok).digest('hex');
+async function tripRoute(req, url, send, ip) {
+  const m = /^\/t\/([0-9a-f]{32})\/(start|state)$/.exec(url.pathname);
+  if (!m || req.method !== 'POST') return send(404, { error: 'not_found' });
+  const id = m[1], tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!/^[0-9a-f]{64}$/.test(tok)) return send(401, { error: 'locked' });
+  const p = await db();
+  if (!p) return send(503, { error: 'no_database' });
+  const row = (await p.query('select hash from trips where id = $1', [id])).rows[0];
+  const same = row && crypto.timingSafeEqual(Buffer.from(row.hash), Buffer.from(hashOf(tok)));
+  if (m[2] === 'start') {
+    if (row) return same ? send(200, { ok: true, existed: true }) : send(409, { error: 'taken' });
+    const now = Date.now(); while (started.length && now - started[0] > 3600000) started.shift();
+    if (started.length >= 20) return send(429, { error: 'slow_down', message: 'Too many trips were started in the last hour. Try again later.' });
+    if (Number((await p.query('select count(*) as n from trips')).rows[0].n) >= TRIP_MAX) return send(507, { error: 'full', message: 'No room for more trips on this server.' });
+    await p.query('insert into trips (id, hash, made) values ($1, $2, $3) on conflict (id) do nothing', [id, hashOf(tok), now]); started.push(now);
+    return send(200, { ok: true });
+  }
+  if (!row) return send(404, { error: 'no_trip' });
+  if (!same) { tries.get(ip).push(Date.now()); return send(401, { error: 'locked' }); }
+  return send(200, await syncState(await readBody(req, 2500000), id));
 }
 
 // ── HTTP ──
@@ -296,6 +335,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/' || url.pathname === '/health') return send(200, { ok: true }); // says nothing about whose it is
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (tooManyTries(ip)) return send(429, { error: 'slow_down' });
+    if (url.pathname.startsWith('/t/')) return await tripRoute(req, url, send, ip);
     if (!allowed(req)) { tries.get(ip).push(Date.now()); return send(401, { error: 'locked' }); }
 
     if (req.method === 'POST') {
