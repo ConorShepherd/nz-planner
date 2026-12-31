@@ -269,14 +269,18 @@ async function syncState(body, trip) {
     const used = Number((await p.query('select coalesce(sum(octet_length(v::text)), 0) as n from tentries where trip = $1', [trip])).rows[0].n);
     if (used > TRIP_MAX_BYTES) throw problem(413, 'trip_full', 'This trip has used all its space on the server.');
   }
+  const since0 = Number(body.since) || 0;
+  // A day's list of stops is not simply overwritten: if another phone has saved that day since this phone last
+  // heard from the server, the change is left out and that phone's entry comes back below, so the app can merge
+  // the two and send the result. Without this, two phones finding signal together would lose one edit.
   for (const c of changes) {
     if (typeof c.k !== 'string' || !c.k || c.k.length > 300 || typeof c.t !== 'number' || !isFinite(c.t)) throw problem(400, 'bad_change', 'A change was not readable.');
     const t = Math.min(Math.round(c.t), Date.now() + 5 * 60 * 1000); // a phone with a fast clock can't lock a key forever
     const v = JSON.stringify(c.v === undefined ? null : c.v), by = String(c.by || '').slice(0, 40);
     if (trip) await p.query(`insert into tentries (trip, k, v, t, by, seq) values ($1, $2, $3, $4, $5, nextval('entries_seq'))
-      on conflict (trip, k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where tentries.t < excluded.t`, [trip, c.k, v, t, by]);
+      on conflict (trip, k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where tentries.t < excluded.t and not (tentries.k like 'sched|%' and tentries.seq > $6 and tentries.by is distinct from excluded.by)`, [trip, c.k, v, t, by, since0]);
     else await p.query(`insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, nextval('entries_seq'))
-      on conflict (k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where entries.t < excluded.t`, [c.k, v, t, by]);
+      on conflict (k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where entries.t < excluded.t and not (entries.k like 'sched|%' and entries.seq > $5 and entries.by is distinct from excluded.by)`, [c.k, v, t, by, since0]);
   }
   const since = Number(body.since) || 0;
   const { rows } = trip

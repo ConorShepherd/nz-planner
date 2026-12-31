@@ -88,6 +88,7 @@
     else if (kind === 'who') { store.who = store.who || {}; if (v) store.who[d] = String(v).slice(0, 40); else delete store.who[d]; }
     else if (kind === 'base') { /* the trip's settings, read when the trip is opened */ }
     else if (kind === 'order') { if (k === ORDER_KEY) { store.order = Array.isArray(v) && v.length === N ? v : null; planChanged(); } }
+    else if (ED.indexOf(kind) < 3 && oldGen(d) && oldGen(d)[0] !== GEN) { if (carry(kind, d, v && 'v' in v ? v.v : undefined, (applyValue.t || 0))) planChanged(); } // a day edit made on the copy before
     else if (ED.includes(kind)) { const key = rest.length ? d + '|' + id : d; if (v && 'v' in v) store.ed[kind][key] = v.v; else delete store.ed[kind][key]; planChanged(); }
     else if (kind === 'full') { if (v) store.fullTxt = JSON.stringify(v); }
     else if (kind === 'plan') { if (v && Array.isArray(v.acts) && store.ed.sched[d] === undefined) { store.ed.sched[d] = v.acts; planChanged(); } } // from app version 7 and 8
@@ -111,7 +112,7 @@
       store.meta[e.k] = { t: Math.max(Date.now(), e.t + 1), d: JSON.stringify(both) === JSON.stringify(theirs) ? 0 : 1 };
       planChanged(); return true;
     }
-    if (!m || e.t > m.t) { applyValue(e.k, e.v); store.meta[e.k] = { t: e.t, d: 0 }; return true; }
+    if (!m || e.t > m.t) { applyValue.t = e.t; applyValue(e.k, e.v); store.meta[e.k] = { t: e.t, d: 0 }; return true; }
     return false;
   }
   let syncTimer = null;
@@ -149,7 +150,7 @@
   function rollToday() { // past midnight with the app left open: move on to the new day
     if (nzToday() === todayIso) return;
     const was = todayIdx; setToday();
-    if (shown === was) shown = todayIdx;
+    if (shown === was && !editing) shown = todayIdx; // an edit in progress stays on its day
     if (ENG) planChanged(); else if (ready && !typingNow() && !draft) render(true);
   }
   setInterval(rollToday, 30000);
@@ -175,7 +176,27 @@
   // The copied plan has a generation number. Day edits and the day order belong to the generation they
   // were made on, so a fresh copy of the plan (which already holds them) never has old edits applied twice.
   const GEN = TRIP.gen > 1 ? TRIP.gen : 1, dk = i => (GEN > 1 ? GEN + '.' : '') + i, ORDER_KEY = GEN > 1 ? 'order|' + GEN : 'order';
-  if ((store.gen || 1) !== GEN) { store.order = null; store.gen = GEN; }
+  // A fresh copy already holds every edit the server had when it was made. Edits made after that moment on the
+  // copy before (a phone that was out of signal, or one that kept the old version open) are not in it, so they
+  // are carried onto the fresh copy instead of being dropped.
+  const COPIED = Date.parse(TRIP.copied || '') || 0, oldGen = k => { const m = /^(\d+)\.(\d+)$/.exec(k); return m ? [+m[1], +m[2]] : /^\d+$/.test(k) ? [1, +k] : null; };
+  function carry(kind, oldKey, v, t) { // one day edit from the copy before; true if it was taken on
+    const g = oldGen(oldKey); if (!g || g[0] !== GEN - 1 || !(t > COPIED)) return false;
+    const po = store.prevOrder, i = po ? po.indexOf(g[1]) : g[1]; if (i < 0 || i >= N) return false;
+    const key = dk(i), m = store.meta[kind + '|' + key]; if (m && m.t >= t) return false;
+    if (v === undefined) delete store.ed[kind][key];
+    else if (kind === 'sched' && Array.isArray(v)) { const baseNow = (TRIP.state.scheduled['day-' + i] || []), was = store.sbase && store.sbase[oldKey]; store.ed.sched[key] = was ? mergeDay(was, v, baseNow) : v; }
+    else store.ed[kind][key] = v;
+    store.meta[kind + '|' + key] = { t, d: 1 };
+    return true;
+  }
+  if ((store.gen || 1) !== GEN) {
+    const om = store.meta[(store.gen || 1) > 1 ? 'order|' + store.gen : 'order'], lateOrder = store.order && om && om.t > COPIED;
+    store.prevOrder = store.order && !lateOrder ? store.order : null; // the order the fresh copy's days are already in
+    if (store.gen === GEN - 1 || (!store.gen && GEN === 2)) ['sched', 'camp', 'eve'].forEach(kind => Object.keys(store.ed[kind]).forEach(k => { const m = store.meta[kind + '|' + k]; if (m) carry(kind, k, store.ed[kind][k], m.t); }));
+    if (lateOrder) store.meta[ORDER_KEY] = { t: om.t, d: 1 }; else store.order = null;
+    store.gen = GEN;
+  }
   if (GEN === 1) Object.keys(store.plan).forEach(d => { // a day edited in app version 7 or 8
     const e = store.plan[d]; if (e && Array.isArray(e.acts) && store.ed.sched[d] === undefined) { store.ed.sched[d] = e.acts; store.meta['sched|' + d] = { t: Date.now(), d: 1 }; }
     delete store.plan[d];
@@ -188,9 +209,34 @@
   function splitEffort(d) {
     const rides = (d.acts || []).filter(a => (a.types || []).includes('bike'));
     d.rideKm = Math.round(rides.reduce((t, a) => t + (a.dist || 0), 0) * 10) / 10; d.rideGain = rides.reduce((t, a) => t + (a.gain || 0), 0);
-    d.footGain = Math.max(0, (d.gain || 0) - d.rideGain);
+    const onFoot = a => { const t = a.types || []; return !t.includes('bike') && (!t.includes('paddle') || (t.includes('hike') && a.dist > 0)); };
+    d.footGain = (d.acts || []).filter(onFoot).reduce((t, a) => t + (a.gain || 0), 0); // a paddle's climb is not walking
+    d.rideHrs = rides.reduce((t, a) => t + (a.hrs || 0), 0);
+    d.footHrs = (d.acts || []).filter(a => { const t = a.types || []; return !t.includes('bike') && !t.includes('paddle') && (t.includes('hike') || t.includes('run') || t.includes('climb')); }).reduce((t, a) => t + (a.hrs || 0), 0);
+    d.otherHrs = Math.max(0, (d.total || 0) - (d.drive || 0) - d.footHrs - d.rideHrs - (d.paddle || 0));
     return d;
   }
+  // One row per way of moving, each with its own distance, climb and time, so nothing is added across them.
+  // A mode with nothing in it is left out. Used for a single day and for a stretch of days alike.
+  function modesHtml(ds, opt) {
+    opt = opt || {};
+    const sum = k => ds.reduce((t, d) => t + (d[k] || 0), 0), n = v => Math.round(v).toLocaleString('en-NZ');
+    const rows = [
+      ['🥾', 'Walking', [sum('km') ? km(sum('km')) : '', sum('footGain') ? '⛰ ' + n(sum('footGain')) + ' m' : '', sum('footHrs') ? hm(sum('footHrs')) : ''], sum('km') || sum('footGain') || sum('footHrs')],
+      ['🚲', 'Riding', [sum('rideKm') ? km(sum('rideKm')) : '', sum('rideGain') ? '⛰ ' + n(sum('rideGain')) + ' m' : '', sum('rideHrs') ? hm(sum('rideHrs')) : ''], sum('rideKm') || sum('rideGain') || sum('rideHrs')],
+      ['🛶', 'Paddling', [hm(sum('paddle'))], sum('paddle')],
+      ['📍', 'Other stops', [hm(sum('otherHrs'))], sum('otherHrs') >= 0.25],
+      ['🚐', sum('ferry') ? 'Driving and ferry' : 'Driving', [hm(sum('drive')) + (opt.est ? ', estimate' : '')], sum('drive') >= 5 / 60]
+    ].filter(r => r[3]);
+    return `<div class="modes" style="display:grid;grid-template-columns:1.6em auto 1fr;gap:6px 8px;align-items:baseline;margin:8px 0">
+      <span aria-hidden="true">⏱</span><b>In all</b><b style="text-align:right">${hm(sum('total'))}</b>` +
+      rows.map(r => `<span aria-hidden="true">${r[0]}</span><span>${r[1]}</span><span style="text-align:right;font-variant-numeric:tabular-nums">${r[2].filter(Boolean).join(' · ')}</span>`).join('') + `</div>`;
+  }
+  // The same figures on one line, for lists: a piece per mode, led by its icon, nothing that is zero, no drive under 5 minutes.
+  const modeBits = d => [
+    d.km || d.footGain ? '🥾 ' + [d.km ? km(d.km) : '', d.footGain ? '⛰ ' + d.footGain + ' m' : ''].filter(Boolean).join(' · ') : '',
+    d.rideKm || d.rideGain ? '🚲 ' + [d.rideKm ? km(d.rideKm) : '', d.rideGain ? '⛰ ' + d.rideGain + ' m' : ''].filter(Boolean).join(' · ') : '',
+    d.paddle ? '🛶 ' + hm(d.paddle) : '', d.drive >= 5 / 60 ? '🚐 ' + hm(d.drive) : ''].filter(Boolean);
   const rideText = d => (d.rideKm || d.rideGain ? `${km(d.rideKm)} riding, ${Math.round(d.rideGain)} m climb` : '');
   function buildState() { // the copied plan, plus every change made here, with the days in their current order
     const st = clone(BASE), e = store.ed, o = lockedOrder();
@@ -297,20 +343,36 @@
     const before = kind === 'sched' || kind === 'eve' ? zonesNow() : null;
     if (kind === 'sched') keepBase(key);
     if (v === undefined) delete store.ed[kind][key]; else store.ed[kind][key] = v;
-    touch(kind + '|' + key); save(); planChanged(true); dropStaleCamps(before);
+    touch(kind + '|' + key); save(); planChanged(true); dropStaleCamps(before, kind === 'eve');
   }
-  const zonesNow = () => (DER ? DER.map(d => d.zone) : null);
-  function dropStaleCamps(before) { // as the planner does: a chosen campsite is a place in one region's list, so it goes when the night moves to another region
+  const zonesNow = () => (DER ? DER.map(d => ({ zone: d.zone, camp: d.camp ? d.camp.name : '' })) : null);
+  function toast(msg, ms) { // a short line that says what just happened, then goes
+    const old = document.getElementById('toast'); if (old) old.remove();
+    const t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+    t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:84px;z-index:50;padding:12px 14px;border-radius:12px;background:var(--ink);color:var(--ground);font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)';
+    document.body.appendChild(t); setTimeout(() => { if (t.parentNode) t.remove(); }, ms || 7000);
+  }
+  // As the planner does. A chosen campsite is a place in one region's list. When the night moves to another
+  // region: switching the evening drive keeps the choice (saved as "Region#place", which the rules understand);
+  // any other edit clears it. Either way the app says so: a choice must never disappear silently.
+  function dropStaleCamps(before, keep) {
     if (!before || !DER || draft) return;
-    const o = order(); let any = false;
+    const o = order(), kept = [], cleared = []; let any = false;
     DER.forEach((d, s) => {
-      if (d.zone === before[s]) return;
-      const key = dk(o[s]), base = (BASE.selectedCamp || {})['day-' + o[s]], cur = store.ed.camp[key] !== undefined ? store.ed.camp[key] : base;
-      if (cur === undefined || cur === null) return;
-      if (base === undefined) delete store.ed.camp[key]; else store.ed.camp[key] = null;
+      if (d.zone === before[s].zone) return;
+      const key = dk(o[s]), base = (BASE.selectedCamp || {})['day-' + o[s]], pick = store.ed.camp[key] !== undefined ? store.ed.camp[key] : base;
+      if (pick === undefined || pick === null) return;
+      const m = /^(.+)#(\d+)$/.exec(pick), name = before[s].camp + ' (' + dlabel(d.date) + ')';
+      let v;
+      if (m && m[1] === d.zone) v = +m[2]; // back where the choice was made
+      else if (keep && d.zone && before[s].camp) { kept.push(name); if (m) return; v = before[s].zone + '#' + pick; }
+      else { v = null; if (before[s].camp) cleared.push(name); }
+      if (v === null && base === undefined) delete store.ed.camp[key]; else store.ed.camp[key] = v;
       touch('camp|' + key); any = true;
     });
     if (any) { save(); planChanged(true); }
+    if (cleared.length) toast('Campsite choice cleared, because the night moved: ' + cleared.join(', ') + '. Pick again if needed.', 9000);
+    else if (kept.length) toast('Still sleeping at ' + kept.join(', ') + '. Change it on that day if you need to.');
   }
   const setStops = (d, ids) => setKey('sched', dk(d.src), ids);
   function anchor(d, end) { // a point to measure "how far away" from
@@ -374,8 +436,7 @@
     if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
       <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
-    h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.footGain} m</div><div class="lab">climb on foot</div></div>
-      <div><div class="num">${hm(d.drive)}</div><div class="lab">driving${d.live ? '' : ', estimate'}</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
+    h += modesHtml([d], { est: !d.live }) + `<div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div>`;
     h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
       <div id="econtrols">${addControls()}</div><div id="eresults">${addResults(d)}</div></div>`;
     h += cform ? customForm() : `<button id="cnew" class="btn-small">Add a place of your own</button>`;
@@ -494,11 +555,7 @@
     }
 
     h += `<div class="card"><div class="row spread"><h2>The whole day</h2><span class="pill l${d.level}">${LEVEL[d.level]}</span></div>
-      <div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div>
-      <div><div class="num">${d.footGain} m</div><div class="lab">climb on foot</div></div>
-      <div><div class="num">${hm(d.drive)}</div><div class="lab">${d.ferry ? 'driving and ferry' : 'driving'}</div></div>
-      <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
-    if (rideText(d)) h += `<p class="small">Riding: ${rideText(d)}.</p>`;
+      ${modesHtml([d])}`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
     if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
@@ -528,9 +585,7 @@
     // Tomorrow
     if (shown < N - 1) {
       const t = day(shown + 1), bits = [];
-      if (t.km || t.footGain) bits.push(`${km(t.km)} on foot with ${t.footGain} m of climb`);
-      if (rideText(t)) bits.push(rideText(t));
-      if (t.total - t.drive > 0) bits.push(`about ${hm(t.total - t.drive)} of activity`);
+      modeBits(t).filter(x => !x.startsWith('🚐')).forEach(x => bits.push(x));
       if (t.ferry && t.drive > t.ferry) bits.push(`${hm(t.drive - t.ferry)} of driving and ${hm(t.ferry)} on the ferry`); else if (t.ferry) bits.push(`${hm(t.ferry)} on the ferry`); else if (t.drive) bits.push(`${hm(t.drive)} of driving`);
       const need = realActs(t).filter(a => a.book && !a.booked).map(a => short(a.name));
       const warn = t.level > 0 || need.length || t.hol;
@@ -604,9 +659,9 @@
     let run = 0, best = 0; ds.forEach(d => { run = d.level > 0 ? run + 1 : 0; best = Math.max(best, run); });
     const rest = ds.filter(d => !d.km && !d.gain && !d.paddle && d.total - d.drive < 2).length, big = ds.filter(d => d.level === 1).length, vbig = ds.filter(d => d.level === 2).length;
     return `<p><b>${esc(dlabel(ds[0].date))}${ds.length > 1 ? ' to ' + esc(dlabel(ds[ds.length - 1].date)) : ''}</b> · ${ds.length} ${ds.length === 1 ? 'day' : 'days'}</p>
-      <div class="stats four"><div><div class="num">${km(sum('km'))}</div><div class="lab">on foot</div></div><div><div class="num">${Math.round(sum('footGain'))} m</div><div class="lab">climb on foot</div></div>
-      <div><div class="num">${hm(sum('paddle'))}</div><div class="lab">paddling</div></div><div><div class="num">${hm(sum('drive'))}</div><div class="lab">driving</div></div></div>
-      <p class="small">${sum('rideKm') || sum('rideGain') ? 'Riding: ' + km(sum('rideKm')) + ', ' + Math.round(sum('rideGain')) + ' m climb. ' : ''}${hm(sum('total'))} in all. ${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
+      ${modesHtml(ds)}
+      <p class="small" style="display:flex;flex-wrap:wrap;gap:4px 14px"><span><span style="color:var(--accent, #0F5C4A)">●</span> ${ds.length - big - vbig} comfortable</span><span><span style="color:var(--warn-ink)">●</span> ${big} big</span><span><span style="color:var(--crit-ink)">●</span> ${vbig} very big</span></p>
+      <p class="small">${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
   }
   function loadHtml() {
     if (!DER) return '';
@@ -679,7 +734,7 @@
   }
   function planRow(s, extra) {
     const d = day(s), isT = inTrip && s === todayIdx;
-    const sub = [d.km || d.footGain ? km(d.km) + ' on foot, ' + d.footGain + ' m' : '', d.rideKm || d.rideGain ? km(d.rideKm) + ' ride, ' + d.rideGain + ' m' : '', d.drive ? hm(d.drive) + ' drive' : ''].filter(Boolean).join(' · ');
+    const sub = modeBits(d).join('  ');
     return { d, isT, top: `<span class="grow"><span class="small">${esc(dlabel(d.date))}${isT ? ' · today' : ''}${d.hol ? ' · ' + esc(d.hol) : ''}${d.moved ? (extra ? ' · was ' + esc(dlabel(TRIP.days[d.src].date)) : ' · moved') : ''}</span><br>
         <span class="title">${esc(title(d))}</span><br><span class="small">${esc(sub)}</span></span>` };
   }
@@ -934,6 +989,7 @@
       sstate = { ok: true, at: Date.now(), why: '' };
     } catch (e) { sstate = { ok: false, at: sstate.at, why: e.code || 'offline' }; }
     sbusy = false; save();
+    if (sstate.ok && Object.keys(store.meta).some(k => store.meta[k].d && k.startsWith('sched|'))) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncState(), 400); } // a merged day still has to be sent
     const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
     if (changed && !typing && !draft) render(true); else paintPill();
   }
@@ -948,7 +1004,7 @@
       const th = things(d), nd = th.filter(x => done[x.name]).length;
       h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
         ${th.length && (nd || (s === todayIdx && inTrip)) ? `<span class="pill plain">${nd} of ${th.length} ticked</span>` : ''}</div>
-        <div class="small">Planned: ${[d.km || d.footGain ? km(d.km) + ' on foot, ' + d.footGain + ' m climb' : '', rideText(d), d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
+        <div class="small">Planned: ${modeBits(d).join('  ') || 'nothing measured'}</div>`;
       gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
       tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
       if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${phSrc(p)}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${p.id}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
@@ -1037,7 +1093,7 @@
     else if (ds.eadd != null) { const d = day(shown); setStops(d, d.acts.map(a => a.id).concat(ds.eadd)); }
     else if (ds.erm != null) { const d = day(shown), ids = d.acts.map(a => a.id); ids.splice(+ds.erm, 1); setStops(d, ids); }
     else if (ds.eup != null || ds.edown != null) { const d = day(shown), ids = d.acts.map(a => a.id), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
-    else if (ds.ecamp != null) setKey('camp', dk(day(shown).src), +ds.ecamp);
+    else if (ds.ecamp != null) { const d = day(shown); if (+ds.ecamp !== d.campIdx) setKey('camp', dk(d.src), +ds.ecamp); } // tapping the one already chosen changes nothing (it may be one kept from another region)
     else if (ds.eeve != null) { const d = day(shown); setKey('eve', dk(d.src), !d.eve); }
     else if (ds.wsize != null) { const mid = win.a + win.n / 2; win.n = +ds.wsize; win.a = Math.round(mid - win.n / 2); paintLoad(); }
     else if (ds.wmove != null) { win.a += +ds.wmove; paintLoad(); }
@@ -1292,7 +1348,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '30';
+  const APP_VERSION = '31';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
