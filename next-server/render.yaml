@@ -1,0 +1,35 @@
+# Render Blueprint for the trip companion's sync server and its private database.
+# It exists so the server gets the database's address from Render itself, without
+# anyone copying it. The Garmin key is not listed here: it is set by hand in Render.
+databases:
+  - name: trip-companion-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "17"
+    databaseName: trip_companion_db
+    user: trip_companion_db_user
+
+services:
+  - type: web
+    name: trip-companion-sync-k7q2
+    runtime: node
+    plan: free
+    region: singapore
+    repo: https://github.com/ConorShepherd/nz-planner
+    branch: claude/project-thread-aykmnn
+    rootDir: next-server
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: trip-companion-db
+          property: connectionString
+      - key: ALLOW_ORIGIN
+        value: https://trip-companion-k7q2.onrender.com
+      - key: PERSON
+        value: conor
+      - key: SYNC_TOKEN_HASH
+        sync: false
