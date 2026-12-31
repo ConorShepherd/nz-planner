@@ -1,0 +1,462 @@
+// Trip companion prototype. Works from the copy of the trip in data.js and
+// never talks to the live planner. Everything you change is kept on this phone only.
+(function () {
+  'use strict';
+  function main() {
+  const TRIP = window.TRIP, COAST = window.COAST;
+  const N = TRIP.days.length;
+  const view = document.getElementById('view');
+
+  // ── Saved on this phone ──────────────────────────────
+  const KEY = 'tripnext-v1';
+  let store = { done: {}, order: null, notes: {}, tracks: {}, photos: {} };
+  let canSave = true;
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) store = Object.assign(store, s); } catch (e) { canSave = false; }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(store)); canSave = true; return true; } catch (e) { canSave = false; return false; }
+  }
+
+  // ── Small helpers ────────────────────────────────────
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dparts(iso) { const [y, m, d] = iso.split('-').map(Number); return { y, m, d, dow: new Date(Date.UTC(y, m - 1, d)).getUTCDay() }; }
+  function dlabel(iso) { const p = dparts(iso); return DOW[p.dow] + ' ' + p.d + ' ' + MON[p.m - 1]; }
+  function hm(h) { const m = Math.round(h * 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''); }
+  function km(n) { return (Math.round(n * 10) / 10) + ' km'; }
+  function hav(a, b) {
+    const R = 6371, r = Math.PI / 180, dla = (b[0] - a[0]) * r, dlo = (b[1] - a[1]) * r;
+    const x = Math.sin(dla / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dlo / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  function nzToday() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    } catch (e) { return new Date().toISOString().slice(0, 10); }
+  }
+  const todayIso = nzToday();
+  let todayIdx = TRIP.days.findIndex(d => d.date === todayIso);
+  const inTrip = todayIdx >= 0;
+  if (!inTrip) todayIdx = todayIso < TRIP.days[0].date ? 0 : N - 1;
+
+  // ── The plan, with any moved days applied ────────────
+  // order[slot] = which original day's contents sit on that date.
+  let draft = null;
+  function order() { return draft || store.order || TRIP.days.map((_, i) => i); }
+  function day(slot) {
+    const src = TRIP.days[order()[slot]];
+    return Object.assign({}, src, { slot, date: TRIP.days[slot].date, moved: order()[slot] !== slot });
+  }
+  const isOption = a => /^OR /.test(a.name);
+  const realActs = d => d.acts.filter(a => !isOption(a));
+  const short = n => n.split(' — ')[0].replace(/^OR /, '');
+  function title(d) {
+    if (d.fly) return 'Fly home';
+    const a = realActs(d);
+    return a.length ? a.map(x => short(x.name)).join(', ') : 'Nothing planned yet';
+  }
+  const LEVEL = ['Comfortable', 'Big day', 'Very big day'];
+  function locked(d) {
+    return d.slot === 0 || d.fly || d.acts.some(a => a.booked || (!isOption(a) && /Day \d/.test(a.name))) || (d.camp && /hut|hotel|b&b|bed and breakfast/i.test(d.camp.name));
+  }
+  function mapsLinks(d, fromPhone) {
+    const pts = d.stops.filter(s => s.c);
+    if (!pts.length) return [];
+    const out = [];
+    for (let k = 0; k < pts.length; k += 4) {
+      const chunk = pts.slice(k, k + 4), q = new URLSearchParams({ api: '1', travelmode: 'driving' });
+      const from = k ? pts[k - 1] : (fromPhone ? null : d.from);
+      if (from && from.c) q.set('origin', from.c.join(','));
+      q.set('destination', chunk[chunk.length - 1].c.join(','));
+      if (chunk.length > 1) q.set('waypoints', chunk.slice(0, -1).map(s => s.c.join(',')).join('|'));
+      out.push({ url: 'https://www.google.com/maps/dir/?' + q, label: pts.length > 4 ? (k ? 'Next part in Google Maps' : 'First part in Google Maps') : 'Whole day in Google Maps' });
+    }
+    return out;
+  }
+  const toHere = c => 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + c.join(',');
+
+  // ── Today ────────────────────────────────────────────
+  let shown = todayIdx;
+  const wx = {}; // weather already fetched, by date
+  function doneSet(d) { return store.done[d.date] || {}; }
+
+  function renderToday() {
+    const d = day(shown), isToday = inTrip && shown === todayIdx, done = doneSet(d);
+    const stops = d.stops.filter(s => s.c);
+    const next = stops.find(s => !done[s.name]);
+    const act = next && d.acts.find(a => a.name === next.name);
+    const head = isToday ? 'Today' : shown === todayIdx + 1 && inTrip ? 'Tomorrow' : dlabel(d.date);
+    let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span>
+      <span class="pill">Copy of your trip · ${esc(dlabel(TRIP.copied.slice(0, 10)))}</span></div>
+      <div class="row spread daynav"><h1>${esc(head)}</h1><div class="row">
+      <button id="prev" aria-label="Previous day" ${shown ? '' : 'disabled'}>‹</button>
+      <button id="next" aria-label="Next day" ${shown < N - 1 ? '' : 'disabled'}>›</button></div></div>`;
+    if (shown !== todayIdx) h += `<button id="back" class="btn-small">Back to ${inTrip ? 'today' : 'the nearest trip day'}</button>`;
+    if (d.hol) h += `<div><span class="pill l1">${esc(d.hol)}: expect shops and tours closed or busy</span></div>`;
+
+    if (!stops.length) {
+      h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">No stops with a map point on this day.</p></div>`;
+    } else if (!next) {
+      h += `<div class="hero"><div class="eyebrow">Day done</div><div class="name">${esc(title(d))}</div>
+        <div class="row"><button id="undo" class="btn-ghost grow">Untick everything</button></div></div>`;
+    } else {
+      const isCamp = d.camp && next.name === d.camp.name;
+      h += `<div class="hero"><div class="eyebrow">${isCamp ? 'Tonight' : 'Next stop'} · ${stops.indexOf(next) + 1} of ${stops.length}</div>
+        <div class="name">${esc(next.name)}</div>`;
+      if (act && (act.dist || act.gain || act.hrs)) h += `<div class="stats">
+        <div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>
+        <div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>
+        <div><div class="num">${hm(act.hrs)}</div><div class="lab">on foot</div></div></div>`;
+      h += `<div class="row"><a class="btn btn-light grow" href="${esc(toHere(next.c))}" target="_blank" rel="noopener">Directions</a>
+        <button class="btn-ghost" data-done="${esc(next.name)}">Done</button></div></div>`;
+    }
+
+    h += `<div class="card"><div class="row spread"><h2>The whole day</h2><span class="pill l${d.level}">${LEVEL[d.level]}</span></div>
+      <div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div>
+      <div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
+      <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div>
+      <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
+    if (d.moved) h += `<p class="small">This day was moved in the prototype, so its driving time is from its old place in the plan.</p>`;
+    if (stops.length) {
+      h += `<ul class="stops">` + stops.map(s => {
+        const a = d.acts.find(x => x.name === s.name), on = !!done[s.name];
+        let inner = `<div class="${on ? 'done-name' : ''}"><b>${esc(s.name)}</b></div>`;
+        if (a) {
+          inner += `<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>`;
+          if (a.my) inner += `<div class="mine">${esc(a.my)}</div>`;
+          if (a.notes) inner += `<details><summary>About this stop</summary><p>${esc(a.notes)}${a.notes.length >= 400 ? '…' : ''}</p></details>`;
+        } else inner += `<div class="small">Where you sleep</div>`;
+        return `<li><button class="tick" aria-pressed="${on}" aria-label="${on ? 'Untick' : 'Tick off'} ${esc(s.name)}" data-done="${esc(s.name)}">${on ? '✓' : ''}</button><div class="grow" style="display:flex;flex-direction:column;gap:6px">${inner}</div></li>`;
+      }).join('') + `</ul>`;
+      h += mapsLinks(d, isToday).map(l => `<a class="btn btn-main" href="${esc(l.url)}" target="_blank" rel="noopener">${l.label}</a>`).join('');
+    }
+    const opts = d.acts.filter(isOption);
+    if (opts.length) h += opts.map(a => `<p class="small"><b>Still open:</b> ${esc(a.name.replace(/^OR /, ''))}</p>`).join('');
+    h += `</div>`;
+
+    // Weather
+    const spot = (next || stops[0] || {}).c;
+    h += `<div class="card" id="wx"><div class="row spread"><h2>Weather where you'll be</h2></div><div id="wxbody">${wxHtml(d, spot)}</div></div>`;
+
+    // Tomorrow
+    if (shown < N - 1) {
+      const t = day(shown + 1), bits = [];
+      if (t.km || t.gain) bits.push(`${km(t.km)} and ${t.gain} m of climb, about ${hm(t.total - t.drive)} on foot`);
+      if (t.drive) bits.push(`${hm(t.drive)} of driving`);
+      const need = realActs(t).filter(a => a.book && !a.booked).map(a => short(a.name));
+      const warn = t.level > 0 || need.length || t.hol;
+      h += `<div class="card ${warn ? 'warn' : ''}"><div class="eyebrow">${warn ? 'Heads up for the next day' : 'The next day'}</div>
+        <p><b>${esc(title(t))}</b>${bits.length ? ': ' + bits.join(', ') + '.' : '.'}
+        ${t.level > 0 ? ' ' + LEVEL[t.level] + ', so start early.' : ''}${need.length ? ' Not ticked as booked: ' + esc(need.join(', ')) + '.' : ''}${t.hol ? ' ' + esc(t.hol) + '.' : ''}</p></div>`;
+    }
+
+    // Tonight
+    if (d.camp) {
+      h += `<div class="card"><div class="small">Tonight</div><div class="row spread"><div class="grow"><b>${esc(d.camp.name)}</b>
+        <div class="small">${esc(campKind(d.camp))}</div></div>
+        ${d.camp.c && !d.camp.walkIn ? `<a class="btn btn-small" href="${esc(toHere(d.camp.c))}" target="_blank" rel="noopener">Directions</a>` : ''}</div>
+        ${d.camp.link ? `<a href="${esc(d.camp.link)}" target="_blank" rel="noopener" class="small">Campsite page</a>` : ''}</div>`;
+    }
+    if (!canSave) h += `<p class="note">This browser is not letting the page save, so ticks and notes last only until you close it.</p>`;
+    view.innerHTML = h;
+    if (spot && !wx[d.date]) loadWx(d, spot);
+  }
+  function campKind(c) {
+    const t = { 'holiday-park': 'Holiday park', 'doc-standard': 'Basic campsite', 'doc-basic': 'Basic campsite', 'freedom': 'Freedom camping', 'lodging': 'Hotel or B&B', 'hut': 'Hut' }[c.type] || 'Campsite';
+    return c.walkIn ? t + ' · reached on foot or by boat' : t;
+  }
+  function wxHtml(d, spot) {
+    const w = wx[d.date];
+    const link = spot ? `<a class="small" href="https://www.yr.no/en/forecast/daily-table/${spot[0].toFixed(3)},${spot[1].toFixed(3)}" target="_blank" rel="noopener">Open the forecast for this spot</a>` : '';
+    if (w && w.cells) return `<div class="cells">${w.cells.map(c => `<div class="cell"><span class="small">${c.t}</span><b>${c.temp}° · ${c.rain}% rain</b></div>`).join('')}</div><p class="small">Open-Meteo, fetched ${esc(w.at)}. ${link}</p>`;
+    if (w && w.fail) return `<p class="small">The built-in forecast can't load inside this preview. It will once the app has its own address.</p>${link}`;
+    return `<p class="small">Fetching the forecast…</p>${link}`;
+  }
+  function loadWx(d, spot) {
+    wx[d.date] = { loading: true };
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${spot[0]}&longitude=${spot[1]}&hourly=temperature_2m,precipitation_probability&timezone=Pacific%2FAuckland&start_date=${d.date}&end_date=${d.date}`;
+    fetch(u).then(r => r.ok ? r.json() : Promise.reject()).then(j => {
+      const at = h => ({ temp: Math.round(j.hourly.temperature_2m[h]), rain: j.hourly.precipitation_probability[h] });
+      wx[d.date] = { cells: [Object.assign({ t: 'Morning' }, at(9)), Object.assign({ t: 'Afternoon' }, at(15)), Object.assign({ t: 'Evening' }, at(20))], at: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) };
+    }).catch(() => { wx[d.date] = { fail: true }; }).then(() => {
+      const b = document.getElementById('wxbody');
+      if (b && tab === 'today' && day(shown).date === d.date) b.innerHTML = wxHtml(d, spot);
+    });
+  }
+
+  // ── Plan ─────────────────────────────────────────────
+  const open = {};
+  function renderPlan() {
+    const moving = !!draft;
+    let h = `<div class="row spread"><h1>Plan</h1>${moving ? '' : `<button id="move" class="btn-small">Move days</button>`}</div>`;
+    h += moving
+      ? `<p class="small">Use the arrows to slide a day earlier or later. Booked days, huts and multi-day walks stay on their dates. Nothing changes until you lock it in, and then only in this prototype, never in the live plan.</p>`
+      : `<p class="small">${N} days, ${esc(dlabel(TRIP.days[0].date))} to ${esc(dlabel(TRIP.days[N - 1].date))}. Tap a day to open it.</p>`;
+    for (let s = 0; s < N; s++) {
+      const d = day(s), past = s < todayIdx, isT = inTrip && s === todayIdx;
+      if (moving && past) continue;
+      const lk = locked(d);
+      const sub = [d.km ? km(d.km) : '', d.gain ? d.gain + ' m' : '', d.drive ? hm(d.drive) + ' drive' : ''].filter(Boolean).join(' · ');
+      const top = `<span class="grow"><span class="small">${esc(dlabel(d.date))}${isT ? ' · today' : ''}${d.hol ? ' · ' + esc(d.hol) : ''}${d.moved ? ' · moved' : ''}</span><br>
+        <span class="title">${esc(title(d))}</span><br><span class="small">${esc(sub)}</span></span>`;
+      if (moving) {
+        h += `<div class="dayrow ${isT ? 'today' : ''}"><div class="row" style="padding:10px 12px">${top}
+          ${lk ? `<span class="pill plain">Fixed</span>` : `<span class="movers"><button data-up="${s}" aria-label="Move ${esc(title(d))} earlier" ${canMove(s, -1) ? '' : 'disabled'}>▲</button><button data-down="${s}" aria-label="Move ${esc(title(d))} later" ${canMove(s, 1) ? '' : 'disabled'}>▼</button></span>`}</div></div>`;
+      } else {
+        h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${LEVEL[d.level]}</span></button>`;
+        if (open[s]) {
+          h += `<div class="body">` + d.acts.map(a => `<div><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>`).join('') +
+            (d.camp ? `<div><span class="small">Night</span><br><b>${esc(d.camp.name)}</b></div>` : '') +
+            `<button class="btn-small" data-go="${s}">Open this day</button></div>`;
+        }
+        h += `</div>`;
+      }
+    }
+    if (moving) h += `<div class="bar"><button id="lock" class="btn-main grow">Lock in</button><button id="discard">Discard</button></div>`;
+    else if (store.order) h += `<button id="reset" class="btn-small">Put the days back as in the live plan</button>`;
+    view.innerHTML = h;
+  }
+  function target(s, dir) { // the next slot in that direction that isn't fixed
+    for (let t = s + dir; t >= Math.max(todayIdx, 0) && t < N; t += dir) if (!locked(day(t))) return t;
+    return -1;
+  }
+  function canMove(s, dir) { return target(s, dir) >= 0; }
+  function moveDay(s, dir) {
+    const t = target(s, dir); if (t < 0) return;
+    const o = draft; [o[s], o[t]] = [o[t], o[s]];
+  }
+
+  // ── Map ──────────────────────────────────────────────
+  let zoom = 'week', picked = null;
+  const K = Math.cos(41 * Math.PI / 180);
+  const X = c => c[1] * K, Y = c => -c[0];
+  function nightPoint(d) {
+    if (d.camp && d.camp.c) return d.camp.c;
+    const s = d.stops.filter(x => x.c); return s.length ? s[s.length - 1].c : null;
+  }
+  function dayPts(d) { const p = d.stops.filter(s => s.c).map(s => s.c); return d.from && d.from.c ? [d.from.c].concat(p) : p; }
+  function renderMap() {
+    let range = [0, N - 1];
+    if (zoom === 'week') range = [Math.max(0, todayIdx - 1), Math.min(N - 1, todayIdx + 6)];
+    if (zoom === 'day') range = [picked == null ? todayIdx : picked, picked == null ? todayIdx : picked];
+    let pts = [];
+    for (let s = range[0]; s <= range[1]; s++) pts = pts.concat(dayPts(day(s)));
+    if (!pts.length) pts = [[-41, 174]];
+    let x0 = Math.min(...pts.map(X)), x1 = Math.max(...pts.map(X)), y0 = Math.min(...pts.map(Y)), y1 = Math.max(...pts.map(Y));
+    const pad = Math.max(0.25, (x1 - x0) * 0.12, (y1 - y0) * 0.12);
+    x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+    let w = x1 - x0, hgt = y1 - y0;
+    if (hgt < w * 0.9) { const g = (w * 0.9 - hgt) / 2; y0 -= g; hgt = w * 0.9; }
+    if (hgt > w * 1.35) { const g = (hgt / 1.35 - w) / 2; x0 -= g; w = hgt / 1.35; }
+    const u = w / 100; // one hundredth of the picture's width
+    const path = a => a.map((c, i) => (i ? 'L' : 'M') + X(c).toFixed(3) + ' ' + Y(c).toFixed(3)).join('');
+    let svg = `<svg viewBox="${x0.toFixed(3)} ${y0.toFixed(3)} ${w.toFixed(3)} ${hgt.toFixed(3)}" role="img" aria-label="Route map of the trip">`;
+    svg += COAST.map(r => `<path d="${path(r)}Z" fill="var(--land)"/>`).join('');
+    for (let s = 0; s < N; s++) {
+      const p = dayPts(day(s)); if (p.length < 2) continue;
+      const past = s < todayIdx || (s === todayIdx && false);
+      svg += `<path d="${path(p)}" fill="none" stroke="${past ? 'var(--accent)' : 'var(--ink)'}" stroke-width="${(past ? 0.9 : 0.6) * u}" ${past ? '' : `stroke-dasharray="${0.1 * u} ${1.6 * u}"`} stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+    Object.keys(store.tracks).forEach(k => store.tracks[k].forEach(t => { if (t.pts && t.pts.length > 1) svg += `<path d="${path(t.pts)}" fill="none" stroke="#D9621E" stroke-width="${0.7 * u}" stroke-linejoin="round"/>`; }));
+    for (let s = 0; s < N; s++) {
+      const c = nightPoint(day(s)); if (!c) continue;
+      const isT = s === todayIdx && inTrip, sel = s === picked;
+      svg += `<circle cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${(isT || sel ? 2.2 : 1.3) * u}" fill="${isT ? '#D9621E' : sel ? 'var(--accent)' : 'var(--card)'}" stroke="${isT ? '#FFFFFF' : 'var(--ink)'}" stroke-width="${0.4 * u}"/>
+        <circle data-pick="${s}" cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${3.6 * u}" fill="transparent" style="cursor:pointer"/>`;
+    }
+    svg += `</svg>`;
+    const ps = picked == null ? todayIdx : picked, d = day(ps);
+    let h = `<h1>Map</h1><div class="seg" role="group" aria-label="How much to show">
+      <button data-zoom="trip" aria-pressed="${zoom === 'trip'}" class="btn-small">Whole trip</button>
+      <button data-zoom="week" aria-pressed="${zoom === 'week'}" class="btn-small">This week</button>
+      <button data-zoom="day" aria-pressed="${zoom === 'day'}" class="btn-small">One day</button></div>
+      <div id="mapbox">${svg}</div>
+      <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span></div>
+      <div class="card"><div class="row spread"><div class="grow"><span class="small">${esc(dlabel(d.date))}${ps === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b>
+      <div class="small">${d.camp ? 'Night: ' + esc(d.camp.name) : ''}</div></div>
+      <div class="row daynav"><button data-step="-1" aria-label="Previous day" ${ps ? '' : 'disabled'}>‹</button><button data-step="1" aria-label="Next day" ${ps < N - 1 ? '' : 'disabled'}>›</button></div></div>
+      <button class="btn-small" data-go="${ps}">Open this day</button></div>
+      <p class="note">The map is drawn from data kept in the app, so it shows with no signal. Tap a dot to pick a day. Roads and place names would come with a full offline map later.</p>`;
+    view.innerHTML = h;
+  }
+
+  // ── Journal ──────────────────────────────────────────
+  function spark(prof) {
+    if (!prof || prof.length < 2) return '';
+    const lo = Math.min(...prof), hi = Math.max(...prof), sp = Math.max(1, hi - lo);
+    const p = prof.map((e, i) => (i ? 'L' : 'M') + (i / (prof.length - 1) * 320).toFixed(1) + ' ' + (50 - (e - lo) / sp * 44).toFixed(1)).join('');
+    return `<svg class="spark" viewBox="0 0 320 56" preserveAspectRatio="none" role="img" aria-label="Height profile, ${Math.round(lo)} m to ${Math.round(hi)} m"><path d="${p}L320 56L0 56Z" fill="var(--accent-soft)"/><path d="${p}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><div class="small">Lowest ${Math.round(lo)} m, highest ${Math.round(hi)} m</div>`;
+  }
+  let jmsg = {};
+  function renderJournal() {
+    let h = `<h1>Journal</h1><p class="small">What really happened, newest first. Notes, tracks and photos are kept on this phone only for now. Garmin walks will arrive by themselves once the small server exists; until then, add a GPX file exported from Garmin Connect.</p>`;
+    const last = Math.min(todayIdx, N - 1);
+    for (let s = last; s >= 0; s--) {
+      const d = day(s), tr = store.tracks[d.date] || [], ph = store.photos[d.date] || [], done = doneSet(d);
+      const nd = d.stops.filter(x => done[x.name]).length;
+      h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
+        ${d.stops.length ? `<span class="pill plain">${nd} of ${d.stops.length} ticked</span>` : ''}</div>
+        <div class="small">Planned: ${[d.km ? km(d.km) : '', d.gain ? d.gain + ' m climb' : '', d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
+      tr.forEach((t, k) => {
+        h += `<div class="cell"><div class="row spread"><b>${esc(t.name)}</b><button class="btn-small" data-deltrack="${d.date}|${k}" aria-label="Remove track ${esc(t.name)}">Remove</button></div>
+          <div class="stats four" style="margin:8px 0"><div><div class="num">${km(t.km)}</div><div class="lab">distance</div></div><div><div class="num">${t.gain} m</div><div class="lab">climb</div></div>
+          <div><div class="num">${t.secs ? hm(t.secs / 3600) : 'n/a'}</div><div class="lab">start to end</div></div><div><div class="num">${t.secs ? (t.km / (t.secs / 3600)).toFixed(1) : 'n/a'}</div><div class="lab">km an hour</div></div></div>${spark(t.prof)}
+          ${d.km ? `<div class="small" style="margin-top:6px">Against the plan: ${t.km >= d.km ? '+' : '−'}${km(Math.abs(t.km - d.km))}, ${t.gain >= d.gain ? '+' : '−'}${Math.abs(t.gain - d.gain)} m climb.</div>` : ''}</div>`;
+      });
+      if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${p}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${k}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
+      h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>
+        <div class="row wrap"><span class="btn btn-small filebtn">Add GPX track<input type="file" id="g${s}" accept=".gpx,application/gpx+xml,text/xml" data-gpx="${d.date}" aria-label="Add a GPX track for ${esc(dlabel(d.date))}"></span>
+        <span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span></div>
+        ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
+    }
+    view.innerHTML = h;
+  }
+  function parseGpx(text, fname) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    let nodes = Array.from(doc.getElementsByTagName('trkpt'));
+    if (!nodes.length) nodes = Array.from(doc.getElementsByTagName('rtept'));
+    if (nodes.length < 2) return null;
+    const pts = nodes.map(n => {
+      const e = n.getElementsByTagName('ele')[0], t = n.getElementsByTagName('time')[0];
+      return { c: [parseFloat(n.getAttribute('lat')), parseFloat(n.getAttribute('lon'))], e: e ? parseFloat(e.textContent) : null, t: t ? Date.parse(t.textContent) : null };
+    }).filter(p => isFinite(p.c[0]) && isFinite(p.c[1]));
+    let dist = 0, gain = 0, ref = null;
+    for (let i = 1; i < pts.length; i++) dist += hav(pts[i - 1].c, pts[i].c);
+    for (const p of pts) { // count a climb only once it passes 3 m, to ignore GPS jitter
+      if (p.e == null || !isFinite(p.e)) continue;
+      if (ref == null) ref = p.e; else if (p.e - ref >= 3) { gain += p.e - ref; ref = p.e; } else if (ref - p.e >= 3) ref = p.e;
+    }
+    const ts = pts.filter(p => p.t), secs = ts.length > 1 ? (ts[ts.length - 1].t - ts[0].t) / 1000 : 0;
+    const pick = (n) => { const o = []; for (let i = 0; i < n; i++) o.push(pts[Math.round(i * (pts.length - 1) / (n - 1))]); return o; };
+    const nm = doc.getElementsByTagName('name')[0];
+    return { name: (nm && nm.textContent.trim()) || fname.replace(/\.gpx$/i, ''), km: Math.round(dist * 10) / 10, gain: Math.round(gain), secs: Math.round(secs),
+      prof: pick(60).map(p => p.e).filter(e => e != null && isFinite(e)).map(e => Math.round(e)), pts: pick(Math.min(150, pts.length)).map(p => [+p.c[0].toFixed(5), +p.c[1].toFixed(5)]) };
+  }
+  function shrink(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 640 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.72));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(); };
+      img.src = url;
+    });
+  }
+
+  // ── Tabs and events ──────────────────────────────────
+  const TABS = { today: renderToday, plan: renderPlan, map: renderMap, journal: renderJournal };
+  let tab = 'today';
+  function render(keepScroll) {
+    const y = view.scrollTop;
+    document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    TABS[tab]();
+    view.scrollTop = keepScroll ? y : 0;
+  }
+  function route() {
+    const t = (location.hash || '').slice(1);
+    const nt = TABS[t] ? t : 'today';
+    if (draft && nt !== 'plan') draft = null; // leaving Plan drops an unfinished move
+    tab = nt; render(false);
+    if (tab === 'plan' && !draft) { const el = document.getElementById('d' + todayIdx); if (el) el.scrollIntoView({ block: 'start' }); }
+  }
+  function go(t) { if (location.hash === '#' + t) route(); else location.hash = t; }
+  window.addEventListener('hashchange', route);
+
+  view.addEventListener('click', e => {
+    const b = e.target.closest('button, circle');
+    if (!b) return;
+    const ds = b.dataset;
+    if (b.id === 'prev') { shown--; render(false); }
+    else if (b.id === 'next') { shown++; render(false); }
+    else if (b.id === 'back') { shown = todayIdx; render(false); }
+    else if (b.id === 'undo') { delete store.done[day(shown).date]; save(); render(true); }
+    else if (ds.done != null) { const dt = day(shown).date, m = store.done[dt] = store.done[dt] || {}; if (m[ds.done]) delete m[ds.done]; else m[ds.done] = true; save(); render(true); }
+    else if (ds.open != null) { open[ds.open] = !open[ds.open]; render(true); }
+    else if (ds.go != null) { shown = +ds.go; draft = null; go('today'); }
+    else if (b.id === 'move') { draft = order().slice(); render(false); }
+    else if (ds.up != null) { moveDay(+ds.up, -1); render(true); }
+    else if (ds.down != null) { moveDay(+ds.down, 1); render(true); }
+    else if (b.id === 'lock') { store.order = draft; draft = null; save(); render(false); }
+    else if (b.id === 'discard') { draft = null; render(false); }
+    else if (b.id === 'reset') { store.order = null; save(); render(false); }
+    else if (ds.zoom) { zoom = ds.zoom; render(true); }
+    else if (ds.pick != null) { picked = +ds.pick; render(true); }
+    else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
+    else if (ds.deltrack) { const [dt, k] = ds.deltrack.split('|'); store.tracks[dt].splice(+k, 1); save(); render(true); }
+    else if (ds.delphoto) { const [dt, k] = ds.delphoto.split('|'); store.photos[dt].splice(+k, 1); save(); render(true); }
+  });
+  view.addEventListener('input', e => {
+    const dt = e.target.dataset && e.target.dataset.note;
+    if (dt) { store.notes[dt] = e.target.value; save(); }
+  });
+  view.addEventListener('change', e => {
+    const el = e.target, ds = el.dataset || {};
+    if (ds.gpx && el.files[0]) {
+      const f = el.files[0], r = new FileReader();
+      r.onload = () => {
+        let t = null; try { t = parseGpx(String(r.result), f.name); } catch (err) {}
+        if (!t) jmsg[ds.gpx] = 'That file has no track in it. Export the activity from Garmin Connect as GPX and try again.';
+        else { (store.tracks[ds.gpx] = store.tracks[ds.gpx] || []).push(t); jmsg[ds.gpx] = save() ? 'Track added.' : 'Track added, but this phone has no room left to keep it.'; }
+        render(true);
+      };
+      r.readAsText(f);
+    }
+    if (ds.photo && el.files.length) {
+      const files = Array.from(el.files).slice(0, 12);
+      Promise.all(files.map(f => shrink(f).catch(() => null))).then(urls => {
+        const ok = urls.filter(Boolean);
+        store.photos[ds.photo] = (store.photos[ds.photo] || []).concat(ok);
+        jmsg[ds.photo] = !ok.length ? 'Those files could not be read as photos.' : save() ? ok.length + (ok.length === 1 ? ' photo added.' : ' photos added.') : 'Photos added, but this phone has no room left to keep them. Remove a few.';
+        render(true);
+      });
+    }
+  });
+
+  route();
+  } // main
+
+  // ── Unlocking ────────────────────────────────────────
+  // On its own address the trip is stored encrypted (data.js holds TRIP_ENC).
+  // The passphrase is asked for once and kept on this phone.
+  const PASS_KEY = 'tripnext-pass';
+  const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const tidy = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  async function unlock(pass) {
+    const E = window.TRIP_ENC, enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', enc.encode(tidy(pass)), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(E.salt), iterations: E.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(E.iv) }, key, b64(E.ct));
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  function askPass(msg) {
+    const v = document.getElementById('view');
+    document.getElementById('tabs').hidden = true;
+    v.innerHTML = `<h1>Trip companion</h1><p>This copy of the trip is locked. Type the passphrase once and this phone remembers it.</p>
+      <form id="unlock" class="card"><label for="pass"><b>Passphrase</b></label>
+      <input id="pass" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
+      <button class="btn-main" type="submit">Open the trip</button><p class="small" role="status" id="passmsg">${msg || ''}</p></form>`;
+    document.getElementById('unlock').addEventListener('submit', e => {
+      e.preventDefault();
+      const pass = document.getElementById('pass').value;
+      document.getElementById('passmsg').textContent = 'Opening…';
+      tryPass(pass, true);
+    });
+  }
+  function tryPass(pass, typed) {
+    unlock(pass).then(t => {
+      try { localStorage.setItem(PASS_KEY, tidy(pass)); } catch (e) {}
+      window.TRIP = t; document.getElementById('tabs').hidden = false; main();
+    }).catch(() => askPass(typed ? 'That passphrase did not open it. Check the words and try again.' : ''));
+  }
+  if (window.TRIP) main();
+  else if (window.TRIP_ENC && window.crypto && crypto.subtle) {
+    let saved = null; try { saved = localStorage.getItem(PASS_KEY); } catch (e) {}
+    if (saved) tryPass(saved, false); else askPass('');
+  } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && /onrender\.com$/.test(location.hostname)) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
