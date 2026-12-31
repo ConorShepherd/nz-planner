@@ -17,6 +17,8 @@
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   if (!store.dev) store.dev = newId();
   if (!store.plan) store.plan = {};
+  if (!store.ed) store.ed = { sched: {}, camp: {}, eve: {}, custom: {}, unote: {}, booked: {} };
+  const ED = ['sched', 'camp', 'eve', 'custom', 'unote', 'booked'];
   if (!store.meta) store.meta = {};
   if (!store.seq) store.seq = 0;
   Object.keys(store.photos).forEach(d => { store.photos[d] = store.photos[d].map(x => typeof x === 'string' ? { id: newId(), src: x } : x); });
@@ -32,13 +34,14 @@
   }
 
   // ── Changes, one entry each, so two phones can be merged ──
-  // Keys: done|date|stop, note|date, order, plan|day, track|date|id, photo|date|id
+  // Keys: done|date|stop, note|date, order, track|date|id, photo|date|id, and the plan itself in the
+  // planner's own shape: sched|day, camp|day, eve|day (by the day's place in the copied plan), custom|id, unote|id, booked|id
   function valueOf(k) {
     const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
     if (kind === 'done') return (store.done[d] && store.done[d][id]) ? true : null;
     if (kind === 'note') return store.notes[d] || null;
     if (kind === 'order') return store.order || null;
-    if (kind === 'plan') return store.plan[d] || null;
+    if (ED.includes(kind)) { const v = store.ed[kind][rest.length ? d + '|' + id : d]; return v === undefined ? null : { v }; }
     if (kind === 'track') return (store.tracks[d] || []).find(t => t.id === id) || null;
     if (kind === 'photo') { const x = (store.photos[d] || []).find(t => t.id === id); return x ? x.src : null; }
     return null;
@@ -47,8 +50,9 @@
     const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
     if (kind === 'done') { const m = store.done[d] = store.done[d] || {}; if (v) m[id] = true; else delete m[id]; }
     else if (kind === 'note') { if (v) store.notes[d] = v; else delete store.notes[d]; }
-    else if (kind === 'order') store.order = Array.isArray(v) && v.length === N ? v : null;
-    else if (kind === 'plan') { if (v) store.plan[d] = v; else delete store.plan[d]; }
+    else if (kind === 'order') { store.order = Array.isArray(v) && v.length === N ? v : null; planChanged(); }
+    else if (ED.includes(kind)) { const key = rest.length ? d + '|' + id : d; if (v && 'v' in v) store.ed[kind][key] = v.v; else delete store.ed[kind][key]; planChanged(); }
+    else if (kind === 'plan') { if (v && Array.isArray(v.acts) && store.ed.sched[d] === undefined) { store.ed.sched[d] = v.acts; planChanged(); } } // from app version 7 and 8
     else if (kind === 'track') { const a = (store.tracks[d] = (store.tracks[d] || []).filter(t => t.id !== id)); if (v) a.push(v); }
     else if (kind === 'photo') { const a = (store.photos[d] = (store.photos[d] || []).filter(t => t.id !== id)); if (v) a.push({ id, src: v }); }
   }
@@ -88,20 +92,63 @@
   let draft = null;
   function order() { return draft || store.order || TRIP.days.map((_, i) => i); }
   const isOption = a => /^OR /.test(a.name);
-  // Every place the planner knows, plus anything already in the trip (custom stops, your notes, bookings)
-  const CAT = window.CATALOG || { acts: {}, camps: {}, zones: {} };
-  const ACT = {};
-  Object.keys(CAT.acts).forEach(id => { const a = CAT.acts[id]; ACT[id] = { id, name: a.n, zone: a.z, types: a.ty, dist: a.d, gain: a.g, hrs: a.h, c: a.c, notes: a.t, book: !!a.b, booked: false, my: '', custom: false, bookNote: a.bn, link: a.l, local: a.ld, hard: !!a.hd, rec: !!a.rc, isNew: !!a.nw, lotr: !!a.lo, md: a.md }; });
-  TRIP.days.forEach(d => d.acts.forEach(a => { ACT[a.id] = Object.assign(ACT[a.id] || {}, a); }));
-  const CAMPS = [];
-  Object.keys(CAT.camps).forEach(z => CAT.camps[z].forEach(c => { if (c.c && !CAMPS.some(x => x.name === c.n)) CAMPS.push({ name: c.n, type: c.ty, c: c.c, link: c.l, walkIn: !!c.w, sc: !!c.sc }); }));
-  const canEdit = Object.keys(CAT.acts).length > 0;
+  // ── The planner's own rules ──────────────────────────
+  // engine.html is the planner's page, cut off from its shared database. It works out drive times,
+  // warnings, campsite choices and day sizes exactly as the planner does. Until it has loaded (or if
+  // it can't), the app shows the copied plan as it was, and editing stays off.
+  const BASE = TRIP.state || null;
+  let ENG = null, DER = null, ACT = {}, ZONES = { order: [], isl: {} };
+  TRIP.days.forEach(d => d.acts.forEach(a => { ACT[a.id] = a; }));
+  const clone = o => JSON.parse(JSON.stringify(o));
+  function buildState() { // the copied plan, plus every change made here, with the days in their current order
+    const st = clone(BASE), e = store.ed, o = order();
+    Object.keys(e.custom).forEach(id => { st.customActivities = st.customActivities.filter(a => a.id !== id); if (e.custom[id]) st.customActivities.push(e.custom[id]); });
+    Object.keys(e.unote).forEach(id => { if (e.unote[id]) st.userNotes[id] = e.unote[id]; else delete st.userNotes[id]; });
+    Object.keys(e.booked).forEach(id => { if (e.booked[id]) st.booked[id] = true; else delete st.booked[id]; });
+    const pick = (map, over, i) => (over[i] !== undefined ? over[i] : map['day-' + i]);
+    const out = { scheduled: {}, driveEve: {}, selectedCamp: {} };
+    for (let s = 0; s < N; s++) {
+      const i = o[s], sc = pick(st.scheduled, e.sched, i), ev = pick(st.driveEve, e.eve, i), cp = pick(st.selectedCamp, e.camp, i);
+      if (sc && sc.length) out.scheduled['day-' + s] = sc;
+      if (ev) out.driveEve['day-' + s] = true;
+      if (cp !== undefined && cp !== null) out.selectedCamp['day-' + s] = cp;
+    }
+    return Object.assign(st, out);
+  }
+  function readEngine() {
+    try {
+      DER = ENG.days();
+      ACT = {}; ENG.places().forEach(a => { ACT[a.id] = a; });
+    } catch (e) { DER = null; }
+  }
+  let planTimer = null;
+  function planChanged(now) { // recompute after any change to the plan or the day order
+    if (!ENG) return;
+    clearTimeout(planTimer);
+    const go = () => { try { ENG.load(buildState()); } catch (e) {} readEngine(); if (ready && (now || !typingNow())) render(true); };
+    if (now) go(); else planTimer = setTimeout(go, 50);
+  }
+  let ready = false;
+  if (BASE && location.protocol !== 'file:') {
+    const f = document.createElement('iframe');
+    f.src = 'engine.html'; f.hidden = true; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1; f.title = 'Planner rules';
+    window.addEventListener('message', ev => {
+      if (ev.source !== f.contentWindow || ev.origin !== location.origin || !ev.data || ev.data.engine !== 'ready' || ENG) return;
+      ENG = f.contentWindow.ENGINE;
+      try { ZONES = ENG.zones(); } catch (e) {}
+      ENG.onChange(() => { readEngine(); if (ready && !typingNow()) render(true); }); // routed drive times arriving
+      planChanged(true);
+    });
+    document.body.appendChild(f);
+  }
+  const typingNow = () => document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
+  const canEdit = () => !!(ENG && DER);
+  const edited = i => ED.slice(0, 3).some(k => store.ed[k][i] !== undefined);
 
   function day(slot) {
-    const si = order()[slot], src = TRIP.days[si], ed = store.plan[si];
-    const d = Object.assign({}, src, { slot, src: si, date: TRIP.days[slot].date, moved: si !== slot });
-    if (ed) rebuild(d, ed, slot);
-    return d;
+    const si = order()[slot];
+    if (DER && DER[slot]) return Object.assign({}, DER[slot], { slot, src: si, moved: si !== slot, edited: edited(si) });
+    return Object.assign({ warns: [], camps: [], live: true }, TRIP.days[si], { slot, src: si, date: TRIP.days[slot].date, moved: si !== slot });
   }
   function nightOf(slot) { // where the van is at the end of that day
     if (slot < 0) return null;
@@ -109,24 +156,6 @@
     if (d.camp && d.camp.c && !d.camp.walkIn) return { name: d.camp.name, c: d.camp.c };
     const s = d.stops.filter(x => x.c);
     return s.length ? s[s.length - 1] : (d.from || null);
-  }
-  // An edited day is worked out again from its stops. Driving is an estimate from straight-line
-  // distance (1.3 for bends, 60 km/h), not the routed time the old planner gives.
-  function rebuild(d, ed, slot) {
-    d.edited = true;
-    d.acts = (ed.acts || []).map(id => ACT[id]).filter(Boolean);
-    if (ed.camp !== undefined) d.camp = ed.camp;
-    const real = d.acts.filter(a => !isOption(a));
-    d.stops = real.filter(a => a.c).map(a => ({ name: a.name, c: a.c }));
-    if (d.camp && d.camp.c && !d.camp.walkIn) d.stops.push({ name: d.camp.name, c: d.camp.c });
-    if (slot > 0) d.from = nightOf(slot - 1) || d.from;
-    let far = 0, prev = d.from && d.from.c;
-    d.stops.forEach(s => { if (prev) far += hav(prev, s.c); prev = s.c; });
-    d.drive = Math.round(far * 1.3 / 60 * 100) / 100;
-    d.km = Math.round(real.reduce((n, a) => n + (a.dist || 0), 0) * 10) / 10;
-    d.gain = real.reduce((n, a) => n + (a.gain || 0), 0);
-    d.total = d.drive + real.reduce((n, a) => n + (a.hrs || 0), 0);
-    d.level = (d.total > 13 || d.gain > 1400 || d.km > 30) ? 2 : (d.total > 10 || d.gain > 800 || d.km > 20) ? 1 : 0;
   }
   const realActs = d => d.acts.filter(a => !isOption(a));
   const short = n => n.split(' — ')[0].replace(/^OR /, '');
@@ -161,10 +190,9 @@
   function doneSet(d) { return store.done[d.date] || {}; }
 
   // ── Editing a day ────────────────────────────────────
-  let editing = false, equery = '', campChoices = [];
-  const campOf = c => c ? { name: c.name, type: c.type, c: c.c, link: c.link || '', walkIn: !!c.walkIn } : null;
-  function edOf(d) { const e = store.plan[d.src]; return e ? { acts: (e.acts || []).slice(), camp: e.camp === undefined ? campOf(d.camp) : e.camp } : { acts: d.acts.map(a => a.id), camp: campOf(d.camp) }; }
-  function setEd(d, e) { store.plan[d.src] = e; touch('plan|' + d.src); save(); render(true); }
+  let editing = false, equery = '', cform = null;
+  function setKey(kind, key, v) { if (v === undefined) delete store.ed[kind][key]; else store.ed[kind][key] = v; touch(kind + '|' + key); save(); planChanged(true); }
+  const setStops = (d, ids) => setKey('sched', d.src, ids);
   function anchor(d, end) { // a point to measure "how far away" from
     const s = d.stops.filter(x => x.c);
     if (s.length) return (end ? s[s.length - 1] : s[0]).c;
@@ -174,7 +202,7 @@
   // The planner's own search: every place, by region, with its filters, tags and notes
   let efilter = 'all', eisland = 'all', esort = 'near';
   const FILTERS = [['all', 'All'], ['hike', 'Hike'], ['climb', 'Climb'], ['paddle', 'Paddle'], ['run', 'Run'], ['bike', 'Bike'], ['wildlife', 'Wildlife'], ['rec', "Friend rec'd"], ['new', 'New finds'], ['easy', 'Easy days'], ['book', 'Book ahead'], ['lotr', 'LOTR']];
-  const zrank = z => { const i = (CAT.zorder || []).indexOf(z); return i < 0 ? 999 : i; };
+  const zrank = z => { const i = ZONES.order.indexOf(z); return i < 0 ? 999 : i; };
   function passes(a) {
     const f = efilter, ty = a.types || [];
     if (f === 'rec') return a.rec; if (f === 'new') return a.isNew; if (f === 'easy') return !a.hard; if (f === 'book') return a.book; if (f === 'lotr') return a.lotr;
@@ -185,16 +213,19 @@
     const tags = (a.types || []).concat(a.hard ? ['hard'] : [], a.book ? ['book'] : [], a.lotr ? ['LOTR'] : [], a.rec ? ["friend rec'd"] : [], a.isNew ? ['new'] : [], a.md ? ['day ' + a.md[0] + ' of ' + a.md[1]] : [], a.custom ? ['mine'] : []);
     const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? '~' + hm(a.hrs) : '', a.local ? '+' + hm(a.local) + ' local drive' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
     const where = on && on.length ? on.map(i => dlabel(TRIP.days[i].date)).join(', ') : '';
-    const more = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.my ? `<p><b>Your note:</b> ${esc(a.my)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : ''].join('');
+    const more = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : '',
+      `<label class="small" for="un-${esc(a.id)}">Your own note</label><textarea id="un-${esc(a.id)}" data-unote="${esc(a.id)}" rows="2" placeholder="Add your own notes…">${esc(a.my || '')}</textarea>`,
+      a.book || a.booked ? `<p><button class="btn-small" data-ebooked="${esc(a.id)}" aria-pressed="${!!a.booked}">${a.booked ? '✓ Booked' : 'Mark as booked'}</button></p>` : '',
+      a.custom ? `<p class="row"><button class="btn-small" data-cedit="${esc(a.id)}">Edit this place</button><button class="btn-small" data-cdel="${esc(a.id)}">Delete it</button></p>` : ''].join('');
     return `<li class="pick"><div class="grow"><b>${esc(a.name)}</b>
       <div class="tags">${tags.map(t => `<span class="tag${t === 'hard' || t === 'book' ? ' hot' : ''}">${esc(t)}</span>`).join('')}</div>
       <div class="small">${esc(stats)}</div>${where ? `<div class="small"><b>✓ Already planned:</b> ${esc(where)}</div>` : ''}
-      ${more ? `<details><summary>Notes and booking</summary>${more}</details>` : ''}</div>
+      <details${a.my ? ' open' : ''}><summary>Notes and booking</summary>${more}</details></div>
       ${here ? `<span class="pill plain">On this day</span>` : `<button class="btn-small" data-eadd="${esc(a.id)}" aria-label="Add ${esc(a.name)}">Add</button>`}</li>`;
   }
   function addResults(d) {
     const here = anchor(d, true), q = equery.trim().toLowerCase(), have = new Set(d.acts.map(a => a.id)), on = plannedOn();
-    let list = Object.values(ACT).filter(a => !isOption(a) && passes(a) && (eisland === 'all' || (CAT.isl || {})[a.zone] === eisland) && (!q || (a.name + ' ' + (a.zone || '')).toLowerCase().includes(q)))
+    let list = Object.values(ACT).filter(a => !isOption(a) && passes(a) && (eisland === 'all' || ZONES.isl[a.zone] === eisland) && (!q || (a.name + ' ' + (a.zone || '') + ' ' + (a.my || '')).toLowerCase().includes(q)))
       .map(a => ({ a, far: here && a.c ? hav(here, a.c) : 9999 }));
     const count = `<p class="small" aria-live="polite">${list.length} of ${Object.values(ACT).filter(a => !isOption(a)).length} places</p>`;
     if (!list.length) return count + `<p class="small">Nothing matches. Try another filter or clear the search.</p>`;
@@ -202,7 +233,7 @@
     list.sort((x, y) => zrank(x.a.zone) - zrank(y.a.zone));
     let h = count, lastZ = null, lastI = null, open = false;
     list.forEach(x => {
-      const z = x.a.zone || 'Other', isl = (CAT.isl || {})[z];
+      const z = x.a.zone || 'My places', isl = ZONES.isl[z];
       if (z !== lastZ) {
         if (open) h += `</ul>`;
         if (isl && isl !== lastI) { h += `<h3 class="island">${isl === 'N' ? 'North Island' : 'South Island'}</h3>`; lastI = isl; }
@@ -220,24 +251,51 @@
     let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span><span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
       <div class="row spread"><h1>Edit the day</h1><button id="edone" class="btn-main">Done</button></div>
       <div class="card"><h2>Stops, in order</h2>`;
+    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(w.msg)}</li>`).join('') + `</ul>`;
     h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
       <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
     h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
-      <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
+      <div><div class="num">${hm(d.drive)}</div><div class="lab">driving${d.live ? '' : ', estimate'}</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
     h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
       <div id="econtrols">${addControls()}</div><div id="eresults">${addResults(d)}</div></div>`;
-    const here = anchor(d, true);
-    campChoices = CAMPS.filter(c => !c.sc && (!d.camp || c.name !== d.camp.name)).map(c => ({ c, far: here ? hav(here, c.c) : 9999 })).sort((x, y) => x.far - y.far).slice(0, 8);
-    h += `<div class="card"><h2>Where you sleep</h2><div class="row spread"><div class="grow"><b>${d.camp ? esc(d.camp.name) : 'No campsite chosen'}</b>${d.camp ? `<div class="small">${esc(campKind(d.camp))}</div>` : ''}</div>${d.camp ? `<button class="btn-small" data-ecamp="-1">Clear</button>` : ''}</div>
-      <p class="small">Nearest to the day's last stop. Sites for certified self-contained vans only are left out.</p>
-      <ul class="stops">` + campChoices.map((x, i) => `<li><div class="grow"><b>${esc(x.c.name)}</b><div class="small">${esc(campKind(x.c))}${x.far < 9999 ? ' · ' + Math.round(x.far) + ' km away' : ''}</div></div><button class="btn-small" data-ecamp="${i}" aria-label="Sleep at ${esc(x.c.name)}">Choose</button></li>`).join('') + `</ul></div>`;
-    if (store.plan[d.src]) h += `<button id="erevert" class="btn-small">Put this day back as it was in the copied plan</button>`;
-    h += `<p class="note">Edits are saved on this phone and shared with the other one. They change this app only, not the old planner. Driving times on an edited day are estimates.</p>`;
+    h += cform ? customForm() : `<button id="cnew" class="btn-small">Add a place of your own</button>`;
+    h += `<div class="card"><h2>Where you sleep</h2>`;
+    if (!d.camps.length) h += `<p class="small">${d.acts.length ? 'No campsites are listed for this area.' : 'Add a stop first, then choose where to sleep.'}</p>`;
+    else {
+      h += `<p class="small">Campsites for ${esc(d.zone || 'this area')}, as in the planner.${store.ed.camp[d.src] !== undefined || (BASE.selectedCamp || {})['day-' + d.src] !== undefined ? '' : ' The marked one is the automatic pick.'}</p><ul class="stops">` +
+        d.camps.map((c, i) => `<li><div class="grow"><b>${esc(c.name)}</b><div class="small">${esc(campKind(c))}${c.sc ? ' · certified self-contained vans only' : ''}${c.walkIn ? ' · walk in' : ''}</div></div>
+          ${i === d.campIdx ? `<span class="pill">Tonight</span>` : `<button class="btn-small" data-ecamp="${i}" aria-label="Sleep at ${esc(c.name)}">Choose</button>`}</li>`).join('') + `</ul>`;
+    }
+    const nextHas = shown < N - 1 && day(shown + 1).acts.length > 0;
+    if (d.acts.length && nextHas) h += `<button class="btn-small" data-eeve="1" aria-pressed="${!!d.eve}">${d.eve ? '✓ Driving on this evening to tomorrow’s area' : 'Drive on this evening to tomorrow’s area'}</button>`;
+    h += `</div>`;
+    if (edited(d.src)) h += `<button id="erevert" class="btn-small">Put this day back as it was in the copied plan</button>`;
+    h += `<p class="note">Changes are saved on this phone and shared with the other one. They change this app only, not the old planner.</p>`;
     view.innerHTML = h;
+  }
+  const TYPES = ['hike', 'climb', 'paddle', 'run', 'bike', 'wildlife', 'scenic', 'soak'];
+  function customForm() {
+    const c = cform, inp = 'style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink);width:100%"';
+    return `<div class="card" id="cform"><h2>${c.id ? 'Edit your place' : 'A place of your own'}</h2>
+      <label for="cf-name" class="small">Name</label><input id="cf-name" ${inp} value="${esc(c.name || '')}" placeholder="e.g. Ben Ohau Track">
+      <label for="cf-zone" class="small">Region</label><select id="cf-zone" ${inp}>${ZONES.order.map(z => `<option${z === c.zone ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select>
+      <span class="small">Type</span><div class="chips" role="group" aria-label="Type">${TYPES.map(t => `<button class="chip" data-ctype="${t}" aria-pressed="${(c.types || []).includes(t)}">${t}</button>`).join('')}</div>
+      <div class="row"><div class="grow"><label for="cf-dist" class="small">Distance, km</label><input id="cf-dist" type="number" inputmode="decimal" min="0" ${inp} value="${c.dist || ''}"></div>
+        <div class="grow"><label for="cf-gain" class="small">Climb, m</label><input id="cf-gain" type="number" inputmode="numeric" min="0" ${inp} value="${c.gain || ''}"></div>
+        <div class="grow"><label for="cf-hrs" class="small">Hours</label><input id="cf-hrs" type="number" inputmode="decimal" min="0" step="0.5" ${inp} value="${c.actHrs || ''}"></div></div>
+      <label for="cf-notes" class="small">Notes</label><input id="cf-notes" ${inp} value="${esc(c.notes || '')}">
+      <label for="cf-link" class="small">Link</label><input id="cf-link" type="url" ${inp} value="${esc(c.link || '')}" placeholder="https://…">
+      <p class="small">It sits at the middle of its region for drive times, as in the planner.</p>
+      <div class="row"><button id="csave" class="btn-main grow">${c.id ? 'Save' : 'Save and add to this day'}</button><button id="ccancel" class="grow">Cancel</button></div></div>`;
+  }
+  function readForm() {
+    const g = id => document.getElementById(id), c = cform; if (!g('cf-name')) return;
+    c.name = g('cf-name').value.trim(); c.zone = g('cf-zone').value; c.dist = parseFloat(g('cf-dist').value) || 0; c.gain = parseFloat(g('cf-gain').value) || 0;
+    c.actHrs = parseFloat(g('cf-hrs').value) || 0; c.notes = g('cf-notes').value.trim(); c.link = g('cf-link').value.trim();
   }
 
   function renderToday() {
-    if (editing && canEdit) return renderEdit(day(shown));
+    if (editing && canEdit()) return renderEdit(day(shown));
     const d = day(shown), isToday = inTrip && shown === todayIdx, done = doneSet(d);
     const stops = d.stops.filter(s => s.c);
     const next = stops.find(s => !done[s.name]);
@@ -252,7 +310,7 @@
     if (d.hol) h += `<div><span class="pill l1">${esc(d.hol)}: expect shops and tours closed or busy</span></div>`;
 
     if (!stops.length) {
-      h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">No stops with a map point on this day.</p>${canEdit ? `<button id="eopen2" class="btn-main">Add stops to this day</button>` : ''}</div>`;
+      h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">No stops with a map point on this day.</p>${canEdit() ? `<button id="eopen2" class="btn-main">Add stops to this day</button>` : ''}</div>`;
     } else if (!next) {
       h += `<div class="hero"><div class="eyebrow">Day done</div><div class="name">${esc(title(d))}</div>
         <div class="row"><button id="undo" class="btn-ghost grow">Untick everything</button></div></div>`;
@@ -273,8 +331,9 @@
       <div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
       <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div>
       <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
-    if (d.edited) h += `<p class="small">You edited this day here, so its driving time is an estimate.</p>`;
-    else if (d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
+    if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(w.msg)}</li>`).join('') + `</ul>`;
+    if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
+    else if (DER && !d.live) h += `<p class="small">Driving time is an estimate until the road times are looked up, which needs signal.</p>`;
     if (stops.length) {
       h += `<ul class="stops">` + stops.map(s => {
         const a = d.acts.find(x => x.name === s.name), on = !!done[s.name];
@@ -288,7 +347,7 @@
       }).join('') + `</ul>`;
       h += mapsLinks(d, isToday).map(l => `<a class="btn btn-main" href="${esc(l.url)}" target="_blank" rel="noopener">${l.label}</a>`).join('');
     }
-    if (canEdit) h += `<button id="eopen" class="btn-small">Edit this day</button>`;
+    if (canEdit()) h += `<button id="eopen" class="btn-small">Edit this day</button>`;
     const opts = d.acts.filter(isOption);
     if (opts.length) h += opts.map(a => `<p class="small"><b>Still open:</b> ${esc(a.name.replace(/^OR /, ''))}</p>`).join('');
     h += `</div>`;
@@ -636,6 +695,7 @@
   const TABS = { today: renderToday, plan: renderPlan, map: renderMap, journal: renderJournal };
   let tab = 'today';
   function render(keepScroll) {
+    ready = true;
     const y = view.scrollTop;
     document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     TABS[tab]();
@@ -658,15 +718,29 @@
     const ds = b.dataset;
     if (b.id === 'eopen' || b.id === 'eopen2') { editing = true; equery = ''; render(false); }
     else if (b.id === 'edone') { editing = false; equery = ''; render(false); }
-    else if (b.id === 'erevert') { const d = day(shown); delete store.plan[d.src]; touch('plan|' + d.src); save(); render(true); }
+    else if (b.id === 'erevert') { const d = day(shown); ['sched', 'camp', 'eve'].forEach(k => { if (store.ed[k][d.src] !== undefined) { delete store.ed[k][d.src]; touch(k + '|' + d.src); } }); save(); planChanged(true); }
     else if (ds.efilter != null || ds.eisland != null || ds.esort != null) {
       if (ds.efilter != null) efilter = ds.efilter; if (ds.eisland != null) eisland = ds.eisland; if (ds.esort != null) esort = ds.esort;
       document.getElementById('econtrols').innerHTML = addControls(); document.getElementById('eresults').innerHTML = addResults(day(shown));
     }
-    else if (ds.eadd != null) { const d = day(shown), e = edOf(d); e.acts.push(ds.eadd); setEd(d, e); }
-    else if (ds.erm != null) { const d = day(shown), e = edOf(d); e.acts.splice(+ds.erm, 1); setEd(d, e); }
-    else if (ds.eup != null || ds.edown != null) { const d = day(shown), e = edOf(d), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [e.acts[i], e.acts[j]] = [e.acts[j], e.acts[i]]; setEd(d, e); }
-    else if (ds.ecamp != null) { const d = day(shown), e = edOf(d); e.camp = +ds.ecamp < 0 ? null : campOf(campChoices[+ds.ecamp].c); setEd(d, e); }
+    else if (ds.eadd != null) { const d = day(shown); setStops(d, d.acts.map(a => a.id).concat(ds.eadd)); }
+    else if (ds.erm != null) { const d = day(shown), ids = d.acts.map(a => a.id); ids.splice(+ds.erm, 1); setStops(d, ids); }
+    else if (ds.eup != null || ds.edown != null) { const d = day(shown), ids = d.acts.map(a => a.id), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
+    else if (ds.ecamp != null) setKey('camp', day(shown).src, +ds.ecamp);
+    else if (ds.eeve != null) { const d = day(shown); setKey('eve', d.src, !d.eve); }
+    else if (ds.ebooked != null) setKey('booked', ds.ebooked, !(ACT[ds.ebooked] || {}).booked);
+    else if (b.id === 'cnew') { cform = { types: ['hike'], zone: day(shown).zone || (day(shown).acts[0] || {}).zone || ZONES.order[0] }; render(true); const f = document.getElementById('cform'); if (f) f.scrollIntoView({ block: 'start' }); }
+    else if (ds.ctype != null) { readForm(); const t = cform.types = cform.types || [], i = t.indexOf(ds.ctype); if (i < 0) t.push(ds.ctype); else t.splice(i, 1); b.setAttribute('aria-pressed', i < 0); }
+    else if (b.id === 'ccancel') { cform = null; render(true); }
+    else if (b.id === 'csave') {
+      readForm(); const c = cform; if (!c.name) { document.getElementById('cf-name').focus(); return; }
+      const isNew = !c.id, id = c.id || 'custom-' + Date.now();
+      const obj = { id, name: c.name, zone: c.zone, baseZone: c.zone, types: c.types && c.types.length ? c.types : ['hike'], dist: c.dist, gain: c.gain, actHrs: c.actHrs, notes: c.notes, link: c.link, hard: c.gain > 800 || c.actHrs > 8, isCustom: true };
+      cform = null; store.ed.custom[id] = obj; touch('custom|' + id);
+      if (isNew) { const d = day(shown); setStops(d, d.acts.map(a => a.id).concat(id)); } else { save(); planChanged(true); }
+    }
+    else if (ds.cedit != null) { const a = (buildState().customActivities || []).find(x => x.id === ds.cedit); if (a) { cform = clone(a); render(true); const f = document.getElementById('cform'); if (f) f.scrollIntoView({ block: 'start' }); } }
+    else if (ds.cdel != null) { if (confirm('Delete this place of your own? It also comes off any day it is on.')) { store.ed.custom[ds.cdel] = null; touch('custom|' + ds.cdel); save(); planChanged(true); } }
     else if (b.id === 'prev') { shown--; render(false); }
     else if (b.id === 'next') { shown++; render(false); }
     else if (b.id === 'back') { shown = todayIdx; render(false); }
@@ -677,9 +751,9 @@
     else if (b.id === 'move') { draft = order().slice(); render(false); }
     else if (ds.up != null) { moveDay(+ds.up, -1); render(true); }
     else if (ds.down != null) { moveDay(+ds.down, 1); render(true); }
-    else if (b.id === 'lock') { store.order = draft; draft = null; touch('order'); save(); render(false); }
+    else if (b.id === 'lock') { store.order = draft; draft = null; touch('order'); save(); planChanged(true); render(false); }
     else if (b.id === 'discard') { draft = null; render(false); }
-    else if (b.id === 'reset') { store.order = null; touch('order'); save(); render(false); }
+    else if (b.id === 'reset') { store.order = null; touch('order'); save(); planChanged(true); render(false); }
     else if (ds.zoom) { zoom = ds.zoom; render(true); }
     else if (ds.pick != null) { picked = +ds.pick; render(true); }
     else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
@@ -688,6 +762,7 @@
     else if (ds.delphoto) { const [dt, id] = ds.delphoto.split('|'); store.photos[dt] = store.photos[dt].filter(t => t.id !== id); touch('photo|' + dt + '|' + id); save(); render(true); }
   });
   view.addEventListener('input', e => {
+    if (e.target.dataset && e.target.dataset.unote != null) { const id = e.target.dataset.unote; store.ed.unote[id] = e.target.value; touch('unote|' + id); save(); if (ACT[id]) ACT[id].my = e.target.value; clearTimeout(planTimer); planTimer = setTimeout(() => { if (ENG) { try { ENG.load(buildState()); } catch (x) {} } }, 1500); return; }
     if (e.target.id === 'eq') { equery = e.target.value; const box = document.getElementById('eresults'); if (box) box.innerHTML = addResults(day(shown)); return; }
     const dt = e.target.dataset && e.target.dataset.note;
     if (dt) { store.notes[dt] = e.target.value; touch('note|' + dt); save(); }
@@ -769,7 +844,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '9';
+  const APP_VERSION = '10';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

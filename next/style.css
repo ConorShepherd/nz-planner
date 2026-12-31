@@ -123,3 +123,10 @@ textarea { width: 100%; min-height: 70px; font: inherit; color: var(--ink); back
 .pick details p { margin: 4px 0 8px; }
 h3.island { margin: 18px 0 0; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 h3.zone { margin: 14px 0 4px; font-size: 16px; }
+
+.warns { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.warns li { font-size: 14px; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--ink); }
+.warns li.w { background: var(--warn-bg); color: var(--warn-ink); }
+.pick textarea { min-height: 56px; margin: 4px 0 8px; }
+#cform { display: flex; flex-direction: column; gap: 6px; }
+button[aria-pressed="true"].btn-small { background: var(--accent-soft); }
