@@ -610,6 +610,23 @@
     if (saved) tryPass(saved, false); else askPass('');
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
+  // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
+  const APP_VERSION = '4';
+  function checkVersion() {
+    if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (!j || String(j.version) === APP_VERSION || document.getElementById('newver')) return;
+      const bar = document.createElement('button');
+      bar.id = 'newver'; bar.className = 'btn-main'; bar.textContent = 'New version ready. Tap to refresh';
+      bar.style.cssText = 'border-radius:0;width:100%;flex:none';
+      bar.addEventListener('click', () => location.reload());
+      document.getElementById('app').prepend(bar);
+    }).catch(() => {});
+  }
+  checkVersion();
+  setInterval(checkVersion, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+
   if ('serviceWorker' in navigator && location.protocol === 'https:' && /onrender\.com$/.test(location.hostname)) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
