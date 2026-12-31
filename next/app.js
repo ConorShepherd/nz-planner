@@ -88,7 +88,7 @@
     else if (kind === 'who') { store.who = store.who || {}; if (v) store.who[d] = String(v).slice(0, 40); else delete store.who[d]; }
     else if (kind === 'base') { /* the trip's settings, read when the trip is opened */ }
     else if (kind === 'order') { if (k === ORDER_KEY) { store.order = Array.isArray(v) && v.length === N ? v : null; planChanged(); } }
-    else if (ED.indexOf(kind) < 3 && oldGen(d) && oldGen(d)[0] !== GEN) { if (carry(kind, d, v && 'v' in v ? v.v : undefined, (applyValue.t || 0))) planChanged(); } // a day edit made on the copy before
+    else if (ED.indexOf(kind) < 3 && oldGen(d) && oldGen(d)[0] !== GEN) { if (carry(kind, d, v && 'v' in v ? v.v : undefined, (applyValue.t || 0), TRIP.copiedSeq != null && applyValue.seq > TRIP.copiedSeq)) planChanged(); } // a day edit made on the copy before
     else if (ED.includes(kind)) { const key = rest.length ? d + '|' + id : d; if (v && 'v' in v) store.ed[kind][key] = v.v; else delete store.ed[kind][key]; planChanged(); }
     else if (kind === 'full') { if (v) store.fullTxt = JSON.stringify(v); }
     else if (kind === 'plan') { if (v && Array.isArray(v.acts) && store.ed.sched[d] === undefined) { store.ed.sched[d] = v.acts; planChanged(); } } // from app version 7 and 8
@@ -112,7 +112,7 @@
       store.meta[e.k] = { t: Math.max(Date.now(), e.t + 1), d: JSON.stringify(both) === JSON.stringify(theirs) ? 0 : 1 };
       planChanged(); return true;
     }
-    if (!m || e.t > m.t) { applyValue.t = e.t; applyValue(e.k, e.v); store.meta[e.k] = { t: e.t, d: 0 }; return true; }
+    if (!m || e.t > m.t) { applyValue.t = e.t; applyValue.seq = e.seq || 0; applyValue(e.k, e.v); store.meta[e.k] = { t: e.t, d: 0 }; return true; }
     return false;
   }
   let syncTimer = null;
@@ -180,8 +180,11 @@
   // copy before (a phone that was out of signal, or one that kept the old version open) are not in it, so they
   // are carried onto the fresh copy instead of being dropped.
   const COPIED = Date.parse(TRIP.copied || '') || 0, oldGen = k => { const m = /^(\d+)\.(\d+)$/.exec(k); return m ? [+m[1], +m[2]] : /^\d+$/.test(k) ? [1, +k] : null; };
-  function carry(kind, oldKey, v, t) { // one day edit from the copy before; true if it was taken on
-    const g = oldGen(oldKey); if (!g || g[0] !== GEN - 1 || !(t > COPIED)) return false;
+  // A day edit from the copy before is taken on when it cannot be in the fresh copy: made after the copy, never sent
+  // from this phone (late), or reached the server after the copy was read (by the server's own count, not a phone's clock).
+  function carry(kind, oldKey, v, t, late) { // true if it was taken on
+    const g = oldGen(oldKey); if (!g || g[0] !== GEN - 1 || !(late || t > COPIED)) return false;
+    t = Math.max(t || 0, COPIED + 1);
     const po = store.prevOrder, i = po ? po.indexOf(g[1]) : g[1]; if (i < 0 || i >= N) return false;
     const key = dk(i), m = store.meta[kind + '|' + key]; if (m && m.t >= t) return false;
     if (v === undefined) delete store.ed[kind][key];
@@ -193,7 +196,7 @@
   if ((store.gen || 1) !== GEN) {
     const om = store.meta[(store.gen || 1) > 1 ? 'order|' + store.gen : 'order'], lateOrder = store.order && om && om.t > COPIED;
     store.prevOrder = store.order && !lateOrder ? store.order : null; // the order the fresh copy's days are already in
-    if (store.gen === GEN - 1 || (!store.gen && GEN === 2)) ['sched', 'camp', 'eve'].forEach(kind => Object.keys(store.ed[kind]).forEach(k => { const m = store.meta[kind + '|' + k]; if (m) carry(kind, k, store.ed[kind][k], m.t); }));
+    if (store.gen === GEN - 1 || (!store.gen && GEN === 2)) ['sched', 'camp', 'eve'].forEach(kind => Object.keys(store.ed[kind]).forEach(k => { const m = store.meta[kind + '|' + k]; if (m) carry(kind, k, store.ed[kind][k], m.t, !!m.d); }));
     if (lateOrder) store.meta[ORDER_KEY] = { t: om.t, d: 1 }; else store.order = null;
     store.gen = GEN;
   }
@@ -1402,7 +1405,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '33';
+  const APP_VERSION = '34';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
