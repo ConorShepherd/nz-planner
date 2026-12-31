@@ -9,9 +9,10 @@
 
   // ── Saved on this phone ──────────────────────────────
   const KEY = 'tripnext-v1';
-  let store = { done: {}, order: null, notes: {}, tracks: {}, photos: {} };
+  let store = { done: {}, order: null, notes: {}, tracks: {}, photos: {}, garmin: { byDate: {}, last: 0 } };
   let canSave = true;
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) store = Object.assign(store, s); } catch (e) { canSave = false; }
+  if (!store.garmin || !store.garmin.byDate) store.garmin = { byDate: {}, last: 0 };
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(store)); canSave = true; return true; } catch (e) { canSave = false; return false; }
   }
@@ -256,6 +257,7 @@
       const past = s < todayIdx || (s === todayIdx && false);
       svg += `<path d="${path(p)}" fill="none" stroke="${past ? 'var(--accent)' : 'var(--ink)'}" stroke-width="${(past ? 0.9 : 0.6) * u}" ${past ? '' : `stroke-dasharray="${0.1 * u} ${1.6 * u}"`} stroke-linecap="round" stroke-linejoin="round"/>`;
     }
+    Object.keys(store.garmin.byDate).forEach(k => store.garmin.byDate[k].forEach(t => { if (t.pts && t.pts.length > 1) svg += `<path d="${path(t.pts)}" fill="none" stroke="#D9621E" stroke-width="${0.7 * u}" stroke-linejoin="round"/>`; }));
     Object.keys(store.tracks).forEach(k => store.tracks[k].forEach(t => { if (t.pts && t.pts.length > 1) svg += `<path d="${path(t.pts)}" fill="none" stroke="#D9621E" stroke-width="${0.7 * u}" stroke-linejoin="round"/>`; }));
     for (let s = 0; s < N; s++) {
       const c = nightPoint(day(s)); if (!c) continue;
@@ -286,22 +288,75 @@
     const p = prof.map((e, i) => (i ? 'L' : 'M') + (i / (prof.length - 1) * 320).toFixed(1) + ' ' + (50 - (e - lo) / sp * 44).toFixed(1)).join('');
     return `<svg class="spark" viewBox="0 0 320 56" preserveAspectRatio="none" role="img" aria-label="Height profile, ${Math.round(lo)} m to ${Math.round(hi)} m"><path d="${p}L320 56L0 56Z" fill="var(--accent-soft)"/><path d="${p}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg><div class="small">Lowest ${Math.round(lo)} m, highest ${Math.round(hi)} m</div>`;
   }
+  function trackCard(t, d, corner) {
+    const n = v => v == null ? 'n/a' : v;
+    return `<div class="cell"><div class="row spread"><b>${esc(t.name)}</b>${corner}</div>
+      <div class="stats four" style="margin:8px 0"><div><div class="num">${t.km == null ? 'n/a' : km(t.km)}</div><div class="lab">distance</div></div><div><div class="num">${t.gain == null ? 'n/a' : t.gain + ' m'}</div><div class="lab">climb</div></div>
+      <div><div class="num">${t.secs ? hm(t.secs / 3600) : 'n/a'}</div><div class="lab">start to end</div></div><div><div class="num">${t.hr ? t.hr : t.secs && t.km ? (t.km / (t.secs / 3600)).toFixed(1) : 'n/a'}</div><div class="lab">${t.hr ? 'avg heart' : 'km an hour'}</div></div></div>${spark(t.prof)}
+      ${d.km && t.km != null && t.gain != null ? `<div class="small" style="margin-top:6px">Against the day's plan: ${t.km >= d.km ? '+' : '−'}${km(Math.abs(t.km - d.km))}, ${t.gain >= d.gain ? '+' : '−'}${Math.abs(t.gain - d.gain)} m climb.</div>` : ''}</div>`;
+  }
+
+  // ── Garmin sync, through the small server ────────────
+  const SYNC_URL = 'https://trip-companion-sync-k7q2.onrender.com';
+  let gstate = { busy: false, msg: '' };
+  const canSync = () => !!window.TRIP_SYNC_TOKEN;
+  function api(path, ms) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms || 90000);
+    return fetch(SYNC_URL + path, { headers: { Authorization: 'Bearer ' + window.TRIP_SYNC_TOKEN }, signal: ctl.signal })
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error; throw e; } return j; }))
+      .finally(() => clearTimeout(timer));
+  }
+  function gSay(msg, busy) { gstate = { busy: !!busy, msg }; const el = document.getElementById('gbox'); if (el) el.innerHTML = gBox(); }
+  function gBox() {
+    const when = store.garmin.last ? 'Last synced ' + new Date(store.garmin.last).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not synced yet.';
+    return `<div class="row spread"><div class="grow"><h2>Garmin Connect</h2><p class="small" role="status">${esc(gstate.msg || when)}</p></div>
+      <button id="gsync" class="btn-small" ${gstate.busy ? 'disabled' : ''}>${gstate.busy ? 'Syncing…' : 'Sync now'}</button></div>`;
+  }
+  async function syncGarmin() {
+    if (!canSync() || gstate.busy) return;
+    gSay('Asking the server. If it has been asleep this takes up to a minute.', true);
+    try {
+      const j = await api(`/workouts?from=${TRIP.days[0].date}&to=${todayIso > TRIP.days[N - 1].date ? TRIP.days[N - 1].date : todayIso}`);
+      const old = {}; Object.values(store.garmin.byDate).forEach(a => a.forEach(w => { old[w.id] = w; }));
+      const by = {};
+      (j.workouts || []).forEach(w => {
+        const dt = (w.start || w.startUtc || '').slice(0, 10); if (!dt) return;
+        if (old[w.id] && old[w.id].pts) { w.pts = old[w.id].pts; w.prof = old[w.id].prof; }
+        (by[dt] = by[dt] || []).push(w);
+      });
+      store.garmin = { byDate: by, last: Date.now() }; save();
+      const need = []; Object.values(by).forEach(a => a.forEach(w => { if (!w.pts && w.km) need.push(w); }));
+      need.sort((a, b) => (a.start < b.start ? 1 : -1));
+      const n = (j.workouts || []).length;
+      gSay(n ? `${n} ${n === 1 ? 'activity' : 'activities'} found. Fetching the recorded lines…` : 'No activities found for the trip dates yet.', need.length > 0);
+      if (tab === 'journal') render(true);
+      for (const w of need.slice(0, 12)) {
+        try { const t = await api('/workouts/' + w.id + '/track'); w.pts = t.pts || []; w.prof = t.prof || []; save(); } catch (e) { if (e.code === 'slow_down') break; }
+      }
+      gSay('', false);
+      if (tab === 'journal' || tab === 'map') render(true);
+    } catch (e) {
+      gSay(e.code === 'no_key' ? 'The Garmin key has not been added to the server yet.'
+        : e.code === 'bad_key' ? 'Garmin did not accept the key. It may have expired; make a new one and replace it in Render.'
+        : e.code === 'locked' ? 'The server did not accept this phone. Reload the page and try again.'
+        : e.name === 'AbortError' || e instanceof TypeError ? 'Could not reach the server. Check the signal and try again.'
+        : e.message, false);
+    }
+  }
+
   let jmsg = {};
   function renderJournal() {
-    let h = `<h1>Journal</h1><p class="small">What really happened, newest first. Notes, tracks and photos are kept on this phone only for now. Garmin walks will arrive by themselves once the small server exists; until then, add a GPX file exported from Garmin Connect.</p>`;
+    let h = `<h1>Journal</h1><p class="small">What really happened, newest first. Notes, photos and GPX files are kept on this phone only for now.</p>`;
+    if (canSync()) h += `<div class="card" id="gbox">${gBox()}</div>`;
     const last = Math.min(todayIdx, N - 1);
     for (let s = last; s >= 0; s--) {
-      const d = day(s), tr = store.tracks[d.date] || [], ph = store.photos[d.date] || [], done = doneSet(d);
+      const d = day(s), tr = store.tracks[d.date] || [], gw = store.garmin.byDate[d.date] || [], ph = store.photos[d.date] || [], done = doneSet(d);
       const nd = d.stops.filter(x => done[x.name]).length;
       h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
         ${d.stops.length ? `<span class="pill plain">${nd} of ${d.stops.length} ticked</span>` : ''}</div>
         <div class="small">Planned: ${[d.km ? km(d.km) : '', d.gain ? d.gain + ' m climb' : '', d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
-      tr.forEach((t, k) => {
-        h += `<div class="cell"><div class="row spread"><b>${esc(t.name)}</b><button class="btn-small" data-deltrack="${d.date}|${k}" aria-label="Remove track ${esc(t.name)}">Remove</button></div>
-          <div class="stats four" style="margin:8px 0"><div><div class="num">${km(t.km)}</div><div class="lab">distance</div></div><div><div class="num">${t.gain} m</div><div class="lab">climb</div></div>
-          <div><div class="num">${t.secs ? hm(t.secs / 3600) : 'n/a'}</div><div class="lab">start to end</div></div><div><div class="num">${t.secs ? (t.km / (t.secs / 3600)).toFixed(1) : 'n/a'}</div><div class="lab">km an hour</div></div></div>${spark(t.prof)}
-          ${d.km ? `<div class="small" style="margin-top:6px">Against the plan: ${t.km >= d.km ? '+' : '−'}${km(Math.abs(t.km - d.km))}, ${t.gain >= d.gain ? '+' : '−'}${Math.abs(t.gain - d.gain)} m climb.</div>` : ''}</div>`;
-      });
+      gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
+      tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${k}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
       if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${p}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${k}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
       h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>
         <div class="row wrap"><span class="btn btn-small filebtn">Add GPX track<input type="file" id="g${s}" accept=".gpx,application/gpx+xml,text/xml" data-gpx="${d.date}" aria-label="Add a GPX track for ${esc(dlabel(d.date))}"></span>
@@ -309,6 +364,7 @@
         ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
     }
     view.innerHTML = h;
+    if (canSync() && !gstate.busy && Date.now() - store.garmin.last > 10 * 60 * 1000 && !gstate.msg) syncGarmin();
   }
   function parseGpx(text, fname) {
     const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -384,6 +440,7 @@
     else if (ds.zoom) { zoom = ds.zoom; render(true); }
     else if (ds.pick != null) { picked = +ds.pick; render(true); }
     else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
+    else if (b.id === 'gsync') { gstate.msg = ''; syncGarmin(); }
     else if (ds.deltrack) { const [dt, k] = ds.deltrack.split('|'); store.tracks[dt].splice(+k, 1); save(); render(true); }
     else if (ds.delphoto) { const [dt, k] = ds.delphoto.split('|'); store.photos[dt].splice(+k, 1); save(); render(true); }
   });
@@ -425,9 +482,12 @@
   const tidy = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   async function unlock(pass) {
     const E = window.TRIP_ENC, enc = new TextEncoder();
-    const base = await crypto.subtle.importKey('raw', enc.encode(tidy(pass)), 'PBKDF2', false, ['deriveKey']);
+    const base = await crypto.subtle.importKey('raw', enc.encode(tidy(pass)), 'PBKDF2', false, ['deriveKey', 'deriveBits']);
     const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(E.salt), iterations: E.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(E.iv) }, key, b64(E.ct));
+    // A second value from the same passphrase proves to the sync server that this phone may ask for workouts.
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode('trip-companion-sync-v1'), iterations: 250000, hash: 'SHA-256' }, base, 256);
+    window.TRIP_SYNC_TOKEN = Array.from(new Uint8Array(bits)).map(x => x.toString(16).padStart(2, '0')).join('');
     return JSON.parse(new TextDecoder().decode(plain));
   }
   function askPass(msg) {
