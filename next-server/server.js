@@ -316,7 +316,7 @@ async function tripRoute(req, url, send, ip) {
     return send(200, { ok: true });
   }
   if (!row) return send(404, { error: 'no_trip' });
-  if (!same) { tries.get(ip).push(Date.now()); return send(401, { error: 'locked' }); }
+  if (!same) { tries.get(ip + '|' + id).push(Date.now()); return send(401, { error: 'locked' }); }
   return send(200, await syncState(await readBody(req, 2500000), id));
 }
 
@@ -349,9 +349,10 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'POST') return send(405, { error: 'method' });
     if (url.pathname === '/' || url.pathname === '/health') return send(200, { ok: true }); // says nothing about whose it is
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-    if (tooManyTries(ip)) return send(429, { error: 'slow_down' });
+    const tm = /^\/t\/([0-9a-f]{32})\//.exec(url.pathname), who = ip + '|' + (tm ? tm[1] : 'own'); // counted per address and per trip
+    if (tooManyTries(who)) return send(429, { error: 'slow_down' });
     if (url.pathname.startsWith('/t/')) return await tripRoute(req, url, send, ip);
-    if (!allowed(req)) { tries.get(ip).push(Date.now()); return send(401, { error: 'locked' }); }
+    if (!allowed(req)) { tries.get(who).push(Date.now()); return send(401, { error: 'locked' }); }
 
     if (req.method === 'POST') {
       if (url.pathname === '/state') return send(200, await syncState(await readBody(req, 2500000)));

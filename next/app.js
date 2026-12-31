@@ -220,10 +220,12 @@
   function splitEffort(d) {
     const rides = (d.acts || []).filter(a => (a.types || []).includes('bike'));
     d.rideKm = Math.round(rides.reduce((t, a) => t + (a.dist || 0), 0) * 10) / 10; d.rideGain = rides.reduce((t, a) => t + (a.gain || 0), 0);
-    const onFoot = a => { const t = a.types || []; return !t.includes('bike') && (!t.includes('paddle') || (t.includes('hike') && a.dist > 0)); };
-    d.footGain = (d.acts || []).filter(onFoot).reduce((t, a) => t + (a.gain || 0), 0); // a paddle's climb is not walking
+    const onFoot = a => { const t = a.types || []; return !t.includes('bike') && !t.includes('paddle') && (a.dist > 0 || t.includes('hike') || t.includes('run') || t.includes('climb')); };
+    const foot = (d.acts || []).filter(a => !/^OR /.test(a.name || '')).filter(onFoot);
+    d.km = Math.round(foot.reduce((t, a) => t + (a.dist || 0), 0) * 10) / 10;
+    d.footGain = foot.reduce((t, a) => t + (a.gain || 0), 0);
+    d.footHrs = foot.reduce((t, a) => t + (a.hrs || 0), 0);
     d.rideHrs = rides.reduce((t, a) => t + (a.hrs || 0), 0);
-    d.footHrs = (d.acts || []).filter(a => { const t = a.types || []; return !t.includes('bike') && !t.includes('paddle') && (t.includes('hike') || t.includes('run') || t.includes('climb')); }).reduce((t, a) => t + (a.hrs || 0), 0);
     d.otherHrs = Math.max(0, (d.total || 0) - (d.drive || 0) - d.footHrs - d.rideHrs - (d.paddle || 0));
     return d;
   }
@@ -245,8 +247,8 @@
   }
   // The same figures on one line, for lists: a piece per mode, led by its icon, nothing that is zero, no drive under 5 minutes.
   const modeBits = d => [
-    d.km || d.footGain ? '🥾 ' + [d.km ? km(d.km) : '', d.footGain ? '⛰ ' + d.footGain + ' m' : ''].filter(Boolean).join(' · ') : '',
-    d.rideKm || d.rideGain ? '🚲 ' + [d.rideKm ? km(d.rideKm) : '', d.rideGain ? '⛰ ' + d.rideGain + ' m' : ''].filter(Boolean).join(' · ') : '',
+    d.km || d.footGain ? '🥾 ' + [d.km ? km(d.km) : '', d.footGain ? '⛰ ' + Math.round(d.footGain).toLocaleString('en-NZ') + ' m' : ''].filter(Boolean).join(' · ') : '',
+    d.rideKm || d.rideGain ? '🚲 ' + [d.rideKm ? km(d.rideKm) : '', d.rideGain ? '⛰ ' + Math.round(d.rideGain).toLocaleString('en-NZ') + ' m' : ''].filter(Boolean).join(' · ') : '',
     d.paddle ? '🛶 ' + hm(d.paddle) : '', d.drive >= 5 / 60 ? '🚐 ' + hm(d.drive) : ''].filter(Boolean);
   const rideText = d => (d.rideKm || d.rideGain ? `${km(d.rideKm)} riding, ${Math.round(d.rideGain)} m climb` : '');
   function buildState() { // the copied plan, plus every change made here, with the days in their current order
@@ -506,7 +508,8 @@
   function loadRoute(file) {
     if (routeLine[file]) return Promise.resolve();
     return fetch('routes/' + file).then(r => r.ok ? r.text() : '').then(t => {
-      if (t) routeText[file] = t;
+      if (t.indexOf('<gpx') < 0) return; // a saved page handed back in place of the file is not a route
+      routeText[file] = t;
       const pts = []; t.replace(/<trkpt lat="(-?[\d.]+)" lon="(-?[\d.]+)"/g, (m, la, lo) => { pts.push([+la, +lo]); return m; });
       const step = Math.max(1, Math.ceil(pts.length / 250));
       routeLine[file] = pts.filter((x, i) => i % step === 0 || i === pts.length - 1);
@@ -674,7 +677,7 @@
     if (ovOpen === 'sum') {
       const big = DER.filter(d => d.level > 0).length, toGo = DER.slice(Math.max(todayIdx, 0)).reduce((t, d) => t + (d.drive || 0), 0);
       let run = 0, best = 0, at = 0; DER.forEach((d, k) => { run = d.level > 0 ? run + 1 : 0; if (run > best) { best = run; at = k - run + 1; } });
-      h += `<div class="stats"><div><div class="num">${Math.round(o.drive)} h</div><div class="lab">driving, whole trip</div></div>
+      h += `<div class="stats"><div><div class="num">${Math.round(DER.reduce((t, d) => t + (d.drive || 0), 0))} h</div><div class="lab">driving, whole trip</div></div>
         <div><div class="num">${big}</div><div class="lab">big or very big days</div></div>
         <div><div class="num">${left}</div><div class="lab">still to book</div></div></div>
         <p class="small">North Island ${o.N} ${o.N === 1 ? 'day' : 'days'} · South Island ${o.S} ${o.S === 1 ? 'day' : 'days'}.${inTrip && todayIdx > 0 ? ' Driving still to come: ' + hm(toGo) + '.' : ''}</p>`;
@@ -940,6 +943,7 @@
       catch (e) {
         const asleep = e instanceof TypeError || e.name === 'AbortError' || e.code === 'http_502' || e.code === 'http_503';
         if (!asleep || navigator.onLine === false || Date.now() > until) throw e;
+        sfails++; paintPill();
         if (onWaking) onWaking();
         fetch(SYNC_URL + '/health', { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); // a plain request, to nudge it awake
         await pause(6000);
@@ -997,22 +1001,26 @@
 
   // ── Saving between phones ────────────────────────────
   // Every change is kept on this phone first, then sent when there is signal.
-  let sbusyAt = 0;
+  let sbusyAt = 0, sfails = 0;
   let sbusy = false, sstate = { ok: false, at: 0, why: '' };
   function pillText() {
     if (!canSync()) return 'Copy of your trip · ' + dlabel((TRIP.copied || todayIso).slice(0, 10));
     const waiting = Object.keys(store.meta).filter(k => store.meta[k].d).length;
     if (navigator.onLine === false) return waiting ? 'No signal · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : 'No signal · saved on this phone';
-    if (sbusy) return waiting && Date.now() - sbusyAt > 6000 ? 'Weak signal · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : 'Syncing…';
+    if (sbusy) return waiting && (sfails || Date.now() - sbusyAt > 6000) ? 'No signal yet · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : 'Syncing…';
     if (sstate.why === 'no_db') return 'Saved on this phone · sharing not switched on yet';
-    if (waiting) return 'Saved on this phone · ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting for signal';
+    const n = waiting + (waiting === 1 ? ' change' : ' changes');
+    if (waiting && sstate.why === 'trip_full') return 'This trip is full on the server · ' + n + ' kept on this phone only';
+    if (waiting && sstate.why === 'locked') return 'The server did not accept this phone · ' + n + ' not sent. Reload the page';
+    if (waiting && /^(http_5|slow_down|server)/.test(sstate.why || '')) return 'The server refused · ' + n + ' waiting. Reload to try again';
+    if (waiting) return 'Saved on this phone · ' + n + ' waiting for signal';
     if (sstate.ok) return 'Saved and sent · ' + new Date(sstate.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return 'Saved on this phone';
   }
   function paintPill() { const el = document.getElementById('spill'); if (el) el.textContent = pillText(); }
   async function syncState() {
     if (!canSync() || sbusy) return;
-    sbusy = true; sbusyAt = Date.now(); paintPill(); setTimeout(paintPill, 6500);
+    sbusy = true; sfails = 0; sbusyAt = Date.now(); paintPill(); setTimeout(paintPill, 6500);
     let changed = false;
     try {
       await phReady;
@@ -1337,7 +1345,7 @@
         <p class="small" style="word-break:break-all;user-select:all">${esc0(linkFor(o.done.phrase))}</p>
         <button id="sshare" class="btn-small">Share the invite link</button><button id="sgo" class="btn-main">Open the trip</button><p class="small" role="status" id="smsg"></p></div>`;
     } else if (o.form === 'new') {
-      const today = new Date().toISOString().slice(0, 10);
+      let today = new Date().toISOString().slice(0, 10); try { today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date()); } catch (e) {}
       h += `<form id="snew" class="card"><h2>Start a new trip</h2>
         <label class="small" for="n-name">Trip name</label><input id="n-name" style="${field}" maxlength="40" value="New Zealand road trip" required>
         <label class="small" for="n-me">Your name</label><input id="n-me" style="${field}" maxlength="30" autocomplete="given-name" required>
@@ -1413,7 +1421,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '35';
+  const APP_VERSION = '36';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
