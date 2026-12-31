@@ -10,7 +10,7 @@
    "down": 1115,
    "returnsSameWay": true,
    "lastMapped": "2024-04",
-   "note": "Measures 15.3 km return; usually given as about 17 km."
+   "note": "Your watch will count about 2 km less than the distance shown here."
   },
   {
    "file": "brewster-hut.gpx",
@@ -54,7 +54,7 @@
    "down": 175,
    "returnsSameWay": true,
    "lastMapped": "2026-10",
-   "note": "Starts at the Grange Road shuttle stop; there is no parking there."
+   "note": "The watch route runs from the Grange Road shuttle stop to the cove and back, so it is shorter than the distance shown here. There is no parking at Grange Road."
   },
   {
    "file": "mt-brown-day-1.gpx",
@@ -76,7 +76,7 @@
    "down": 970,
    "returnsSameWay": true,
    "lastMapped": "2025-04",
-   "note": "Measures 31.8 km return; usually given as 36 km."
+   "note": "Your watch will count about 4 km less than the distance shown here."
   },
   {
    "file": "pinnacles.gpx",
@@ -108,7 +108,7 @@
    "down": 1006,
    "returnsSameWay": false,
    "lastMapped": "2026-04",
-   "note": "Measures 15.6 km; DOC says 17.5 km."
+   "note": "Your watch will count about 2 km less than the distance shown here, so allow for that when you check what is left."
   },
   {
    "file": "rangitoto.gpx",
@@ -170,7 +170,7 @@
    "down": 191,
    "returnsSameWay": false,
    "lastMapped": "2026-03",
-   "note": "Measures 16.5 km; DOC says 18 km. Rough Creek has no bridge."
+   "note": "Rough Creek has no bridge. Turn back if it is rising or flooded."
   },
   {
    "file": "welcome-flat-day-2.gpx",
@@ -181,7 +181,7 @@
    "down": 567,
    "returnsSameWay": false,
    "lastMapped": "2026-03",
-   "note": "Measures 16.5 km; DOC says 18 km. Rough Creek has no bridge."
+   "note": "Rough Creek has no bridge. Use the flood bridge about 30 minutes upstream if the creek is unsafe."
   }
  ]
 }
