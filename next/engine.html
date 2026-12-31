@@ -5813,6 +5813,10 @@ function checkFirstRun() {
   var listeners = [], t = null;
   var plain = renderAll;
   renderAll = function () { try { plain.apply(this, arguments); } catch (e) {} clearTimeout(t); t = setTimeout(function () { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }, 150); };
+  var plainEffort = renderDayEffort; // road times arriving redraw one day this way, so the new app must hear of it too
+  renderDayEffort = function () { try { plainEffort.apply(this, arguments); } catch (e) {} clearTimeout(t); t = setTimeout(function () { listeners.forEach(function (f) { try { f(); } catch (e) {} }); }, 150); };
+  var doneDayIdx = -1, doneNames = []; // stops ticked off in the new app, so today's Google Maps link leaves them out as the planner's does
+  getDoneStops = function (i) { var out = new Set(); if (i !== doneDayIdx) return out; var r = _legsMemo.routes[i]; if (r) r.stops.forEach(function (s) { if (doneNames.indexOf(s.name) >= 0) out.add(stopKey(s)); }); return out; };
   var iso = function (d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   var actOut = function (a) { return { id: a.id, name: a.name, zone: a.baseZone || a.zone || '', types: a.types || [], dist: a.dist || 0, gain: a.gain || 0, hrs: a.actHrs || 0, c: a.coords || null,
     notes: a.notes || '', book: !!a.book, bookNote: a.bookNote || '', link: a.link || '', local: a.driveFromBase || 0, hard: !!a.hard, rec: !!a.rec, isNew: !!a.isNew, lotr: !!a.lotr,
@@ -5821,6 +5825,7 @@ function checkFirstRun() {
   window.ENGINE = {
     load: function (st) { replacePlan(st); },
     onChange: function (f) { listeners.push(f); },
+    setDone: function (i, names) { doneDayIdx = i; doneNames = names || []; },
     days: function () {
       allDayLegs();
       return DAYS.map(function (D, i) {
@@ -5829,10 +5834,11 @@ function checkFirstRun() {
         try { zone = getNightZone(i); } catch (e) {}
         try { warns = getDayWarnings(i).map(function (w) { return { type: w.type, msg: w.msg }; }); } catch (e) {}
         try { live = isDayDriveLive(i); } catch (e) {}
+        var links = []; try { var gr = getDayRoute(i); if (gr) links = gr.links.map(function (l) { return { label: l.label, url: l.url, ferry: !!l.ferry }; }); } catch (e) {}
         return { i: i, date: iso(D.date), fly: D.isFly, acts: getDayActs(D.id).map(actOut), zone: zone, camp: campOut(camp),
           camps: getDayCampOptions(i).map(campOut), campIdx: getDayCampOptions(i).length ? getEffectiveCampIdx(i) : -1, eve: !!state.driveEve[D.id],
           drive: +getTotalDriveHrs(i).toFixed(2), ferry: getFerryHrs(i) || 0, total: +getTotalHrs(i).toFixed(2), gain: getDayGain(i), km: +getDayFootKm(i).toFixed(1), level: getDayLevel(i),
-          hol: hol ? (hol.name || hol) : null, warns: warns, live: live,
+          hol: hol ? (hol.name || hol) : null, warns: warns, live: live, links: links, note: i === 0 ? (tripConfig.arrivalNote || '') : D.isFly ? (tripConfig.camperNote || '') : '',
           from: r && r.from ? { name: r.from.name || r.from.zone || '', c: r.from.c } : null,
           stops: r ? r.stops.map(function (s) { return { name: s.name, c: s.c }; }) : [] };
       });
