@@ -566,7 +566,7 @@
     if (!stops.length) {
       h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">Nothing is planned on this day yet.</p>${canEdit() ? `<button id="eopen2" class="btn-main">Add stops to this day</button>` : ''}</div>`;
     } else if (past) {
-      const nd = stops.filter(x => done[x.name]).length, tr = (store.tracks[d.date] || []), ph = (store.photos[d.date] || []).length;
+      const nd = stops.filter(x => done[x.name]).length, tr = (store.tracks[d.date] || []).concat(store.garmin.byDate[d.date] || []), ph = (store.photos[d.date] || []).length;
       const got = [nd ? `${nd} of ${stops.length} stops ticked off` : 'Nothing ticked off', tr.length ? `${tr.length} recorded ${tr.length === 1 ? 'activity' : 'activities'}` : '', ph ? `${ph} ${ph === 1 ? 'photo' : 'photos'}` : ''].filter(Boolean).join(' · ');
       h += `<div class="hero"><div class="eyebrow">What happened</div><div class="name">${esc(title(d))}</div>
         <p class="small" style="color:inherit;opacity:.85">${esc(got)}</p>${store.notes[d.date] ? `<p style="margin:0">${esc(store.notes[d.date])}</p>` : ''}
@@ -589,6 +589,8 @@
         <button class="btn-ghost" data-done="${esc(next.name)}">Done</button></div></div>`;
     }
 
+    { const gw = (store.garmin.byDate[d.date] || []).slice().sort((a, b) => String(a.start || a.startUtc || '').localeCompare(String(b.start || b.startUtc || ''))), tr = store.tracks[d.date] || [];
+      if (gw.length || tr.length) h += `<div class="card"><h2>Recorded</h2>` + gw.map(t => trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`)).join('') + tr.map(t => trackCard(t, d, '')).join('') + `</div>`; }
     h += `<div class="card"><div class="row spread"><h2>${past ? 'The day as planned' : 'The whole day'}</h2><span class="pill l${d.level}">${lvl(d)}</span></div>
       ${stops.length ? modesHtml([d]) : ''}`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
@@ -981,7 +983,7 @@
       const n = (j.workouts || []).length;
       gSay(n ? `${n} ${n === 1 ? 'activity' : 'activities'} found. Fetching the recorded lines…` : 'No activities found for the trip dates yet.', need.length > 0);
       if (tab === 'journal') render(true);
-      for (const w of need.slice(0, 5)) { // a few per sync, newest first: Garmin's daily allowance is small
+      for (const w of need.slice(0, 12)) { // some per sync, newest first: Garmin's daily allowance is small
         try { const t = await api('/workouts/' + w.id + '/track'); w.pts = t.pts || []; w.prof = t.prof || []; save(); }
         catch (e) { if (e.code === 'garmin_wait') { store.garmin.wait = e.until || Date.now() + 15 * 60000; save(); } break; }
         await pause(1200);
@@ -1421,7 +1423,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '36';
+  const APP_VERSION = '37';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
