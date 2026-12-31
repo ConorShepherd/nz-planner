@@ -275,6 +275,10 @@ export const server = http.createServer(async (req, res) => {
       if (!r.rows[0] || !r.rows[0].v) return send(404, { error: 'no_plan', message: 'No plan has been saved from a phone yet.' });
       return send(200, { state: r.rows[0].v, updated_at: new Date(Number(r.rows[0].t)).toISOString(), by: r.rows[0].by });
     }
+    if (req.method === 'GET' && url.pathname === '/export') { // read-only: every saved entry, in pages, for the daily backup
+      const out = await syncState({ since: Number(url.searchParams.get('since')) || 0, changes: [] });
+      return send(200, out);
+    }
     if (req.method === 'POST') return send(404, { error: 'not_found' });
     if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, database: !!process.env.DATABASE_URL, person: PERSON });
     if (url.pathname === '/workouts') {
@@ -298,11 +302,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
   if (process.env.GARMIN_API_KEY) (async () => {
     try {
       await loadGarmin();
-      if (waiting()) { // told to wait: is that about this key, or about this server's address? A request with no key at all tells them apart.
-        const r = await fetch(BASE + TOKEN_PATH, { method: 'POST' });
-        console.log('garmin address check: a request with no key was answered', r.status, '| retry-after:', r.headers.get('retry-after') || 'none');
-        return;
-      }
+      if (waiting()) return;
       if (token) return;
       const page = await garmin('/activitylist-service/activities/search/activities?start=0&limit=1');
       const one = Array.isArray(page) ? page[0] : null;

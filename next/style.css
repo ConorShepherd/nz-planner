@@ -129,4 +129,6 @@ h3.zone { margin: 14px 0 4px; font-size: 16px; }
 .warns li.w { background: var(--warn-bg); color: var(--warn-ink); }
 .pick textarea { min-height: 56px; margin: 4px 0 8px; }
 #cform { display: flex; flex-direction: column; gap: 6px; }
-button[aria-pressed="true"].btn-small { background: var(--accent-soft); }
+[data-eeve][aria-pressed="true"], [data-ebooked][aria-pressed="true"], #mplaces[aria-pressed="true"] { background: var(--accent-soft); }
+
+.filelink { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--muted); text-decoration: underline; }

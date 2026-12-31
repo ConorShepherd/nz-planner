@@ -1,0 +1,22 @@
+// Restore: needs TEST_DATABASE_URL. Checks the dry run writes nothing, and that a restore brings values back.
+import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { createHash } from 'node:crypto'; import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import pg from 'pg';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; process.env.SYNC_TOKEN_HASH = createHash('sha256').update('tok').digest('hex');
+const c = new pg.Client(process.env.TEST_DATABASE_URL); await c.connect(); await c.query('drop table if exists entries; drop sequence if exists entries_seq'); await c.end();
+const { server } = await import('./server.js'); await new Promise(r => server.listen(0, r));
+const base = 'http://127.0.0.1:' + server.address().port, H = { Authorization: 'Bearer tok', 'Content-Type': 'application/json' };
+const post = ch => fetch(base + '/state', { method: 'POST', headers: H, body: JSON.stringify({ since: 0, changes: ch.map(x => ({ ...x, t: Date.now(), by: 'A' })) }) }).then(r => r.json());
+const all = async () => { const j = await (await fetch(base + '/export', { headers: H })).json(); const m = {}; j.entries.forEach(e => { m[e.k] = e.v; }); return m; };
+assert.equal((await fetch(base + '/export')).status, 401, 'export is locked without the token');
+await post([{ k: 'sched|3', v: { v: ['a', 'b'] } }, { k: 'note|2026-12-31', v: 'windy' }, { k: 'done|2026-12-31|X', v: true }, { k: 'full', v: { x: 1 } }]);
+const file = path.join(os.tmpdir(), 'backup-test.json'); fs.writeFileSync(file, JSON.stringify(await (await fetch(base + '/export', { headers: H })).json()));
+await new Promise(r => setTimeout(r, 5));
+await post([{ k: 'sched|3', v: { v: ['c'] } }, { k: 'camp|4', v: { v: 2 } }, { k: 'note|2026-12-31', v: 'calm' }]);
+const run = async (...a) => (await promisify(execFile)('node', ['restore.js', file, ...a], { env: { ...process.env, SYNC_URL: base, SYNC_TOKEN: 'tok' }, encoding: 'utf8' })).stdout;
+const dry = await run(); assert.match(dry, /^3 entries differ/); assert.match(dry, /Nothing was written/);
+assert.deepEqual((await all())['sched|3'], { v: ['c'] }, 'a dry run writes nothing');
+await run('--plan-only', '--write');
+let m = await all(); assert.deepEqual(m['sched|3'], { v: ['a', 'b'] }); assert.equal(m['camp|4'], null); assert.equal(m['note|2026-12-31'], 'calm', 'plan-only leaves the journal alone');
+await run('--write'); m = await all(); assert.equal(m['note|2026-12-31'], 'windy'); assert.equal(m['done|2026-12-31|X'], true);
+assert.match(await run(), /^0 entries differ/);
+console.log('restore checks passed'); server.close(); process.exit(0);

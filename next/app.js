@@ -455,7 +455,7 @@
   }
 
   // ── Map ──────────────────────────────────────────────
-  let zoom = 'week', picked = null;
+  let zoom = 'week', picked = null, showPlaces = false, place = null;
   const K = Math.cos(41 * Math.PI / 180);
   const X = c => c[1] * K, Y = c => -c[0];
   function nightPoint(d) {
@@ -493,13 +493,29 @@
       svg += `<circle cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${(isT || sel ? 2.2 : 1.3) * u}" fill="${isT ? '#D9621E' : sel ? 'var(--accent)' : 'var(--card)'}" stroke="${isT ? '#FFFFFF' : 'var(--ink)'}" stroke-width="${0.4 * u}"/>
         <circle data-pick="${s}" cx="${X(c).toFixed(3)}" cy="${Y(c).toFixed(3)}" r="${3.6 * u}" fill="transparent" style="cursor:pointer"/>`;
     }
-    svg += `</svg>`;
     const ps = picked == null ? todayIdx : picked, d = day(ps);
+    let shownPlaces = 0;
+    if (showPlaces && canEdit()) {
+      const on = plannedOn();
+      Object.values(ACT).forEach(a => {
+        if (!a.c || isOption(a) || !passes(a)) return;
+        const x = X(a.c), y = Y(a.c); if (x < x0 || x > x0 + w || y < y0 || y > y0 + hgt) return;
+        shownPlaces++;
+        const sel = place === a.id;
+        svg += `<circle cx="${x.toFixed(3)}" cy="${y.toFixed(3)}" r="${(sel ? 1.8 : 1) * u}" fill="${on[a.id] ? 'var(--accent)' : '#2B7FB8'}" stroke="${sel ? 'var(--ink)' : '#FFFFFF'}" stroke-width="${(sel ? 0.5 : 0.25) * u}"/>
+          <circle data-place="${esc(a.id)}" cx="${x.toFixed(3)}" cy="${y.toFixed(3)}" r="${2.4 * u}" fill="transparent" style="cursor:pointer"><title>${esc(a.name)}</title></circle>`;
+      });
+    }
+    svg += `</svg>`;
     let h = `<h1>Map</h1><div class="seg" role="group" aria-label="How much to show">
       <button data-zoom="trip" aria-pressed="${zoom === 'trip'}" class="btn-small">Whole trip</button>
       <button data-zoom="week" aria-pressed="${zoom === 'week'}" class="btn-small">This week</button>
       <button data-zoom="day" aria-pressed="${zoom === 'day'}" class="btn-small">One day</button></div>
       <div id="mapbox">${svg}</div>
+      ${canEdit() ? `<button class="btn-small" id="mplaces" aria-pressed="${showPlaces}">${showPlaces ? '✓ Showing places to add' : 'Show places to add'}</button>` : ''}
+      ${showPlaces && canEdit() ? `<div class="chips" role="group" aria-label="Kind of place">` + FILTERS.map(o => `<button class="chip" data-mfilter="${o[0]}" aria-pressed="${efilter === o[0]}">${esc(o[1])}</button>`).join('') + `</div>
+        <p class="small">${shownPlaces} places in view. Blue is not planned yet, green is already planned. Tap one, then add it to the day shown below. Zoom to This week or One day to spread them out.</p>` : ''}
+      ${showPlaces && place && ACT[place] ? `<div class="card"><ul class="stops">${actRow(ACT[place], 9999, plannedOn()[place], false).replace('data-eadd=', 'data-madd=').replace('>Add</button>', `>Add to ${esc(dlabel(d.date))}</button>`)}</ul></div>` : ''}
       <div class="legend"><span><i></i>Days done</span><span><i class="plan"></i>Still planned</span><span><i class="rec"></i>Recorded track</span></div>
       <div class="card"><div class="row spread"><div class="grow"><span class="small">${esc(dlabel(d.date))}${ps === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b>
       <div class="small">${d.camp ? 'Night: ' + esc(d.camp.name) : ''}</div></div>
@@ -650,7 +666,7 @@
     if (canSync()) h += `<div class="card" id="gbox">${gBox()}</div>`;
     const last = Math.min(todayIdx, N - 1);
     for (let s = last; s >= 0; s--) {
-      const d = day(s), tr = store.tracks[d.date] || [], gw = store.garmin.byDate[d.date] || [], ph = store.photos[d.date] || [], done = doneSet(d);
+      const d = day(s), tr = store.tracks[d.date] || [], gw = (store.garmin.byDate[d.date] || []).slice().sort((a, b) => String(a.start || a.startUtc || '').localeCompare(String(b.start || b.startUtc || ''))), ph = store.photos[d.date] || [], done = doneSet(d);
       const nd = d.stops.filter(x => done[x.name]).length;
       h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
         ${d.stops.length ? `<span class="pill plain">${nd} of ${d.stops.length} ticked</span>` : ''}</div>
@@ -659,8 +675,8 @@
       tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
       if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${p.src}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${p.id}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
       h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>
-        <div class="row wrap"><span class="btn btn-small filebtn">Add GPX track<input type="file" id="g${s}" accept=".gpx,application/gpx+xml,text/xml" data-gpx="${d.date}" aria-label="Add a GPX track for ${esc(dlabel(d.date))}"></span>
-        <span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span></div>
+        <div class="row wrap"><span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span>
+        <span class="filelink filebtn">Add a walk from a file (GPX)<input type="file" id="g${s}" accept=".gpx,application/gpx+xml,text/xml" data-gpx="${d.date}" aria-label="Add a walk from a GPX file for ${esc(dlabel(d.date))}"></span></div>
         ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
     }
     view.innerHTML = h;
@@ -764,6 +780,10 @@
     else if (b.id === 'lock') { store.order = draft; draft = null; touch('order'); save(); planChanged(true); render(false); }
     else if (b.id === 'discard') { draft = null; render(false); }
     else if (b.id === 'reset') { store.order = null; touch('order'); save(); planChanged(true); render(false); }
+    else if (b.id === 'mplaces') { showPlaces = !showPlaces; place = null; render(true); }
+    else if (ds.mfilter != null) { efilter = ds.mfilter; render(true); }
+    else if (ds.place != null) { place = ds.place; render(true); }
+    else if (ds.madd != null) { const d = day(picked == null ? todayIdx : picked); if (!d.acts.some(a => a.id === ds.madd)) setStops(d, d.acts.map(a => a.id).concat(ds.madd)); place = null; }
     else if (ds.zoom) { zoom = ds.zoom; render(true); }
     else if (ds.pick != null) { picked = +ds.pick; render(true); }
     else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
@@ -854,7 +874,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '12';
+  const APP_VERSION = '13';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
