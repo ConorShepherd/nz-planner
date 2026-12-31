@@ -183,6 +183,15 @@
   let ENG = null, DER = null, ACT = {}, ZONES = { order: [], isl: {} };
   TRIP.days.forEach(d => d.acts.forEach(a => { ACT[a.id] = a; }));
   const clone = o => JSON.parse(JSON.stringify(o));
+  // Walking and riding are kept apart, so a distance always sits beside its own climb. An activity tagged
+  // bike counts as riding, even when it is also tagged as a walk: that is how the planner counts "on foot".
+  function splitEffort(d) {
+    const rides = (d.acts || []).filter(a => (a.types || []).includes('bike'));
+    d.rideKm = Math.round(rides.reduce((t, a) => t + (a.dist || 0), 0) * 10) / 10; d.rideGain = rides.reduce((t, a) => t + (a.gain || 0), 0);
+    d.footGain = Math.max(0, (d.gain || 0) - d.rideGain);
+    return d;
+  }
+  const rideText = d => (d.rideKm || d.rideGain ? `${km(d.rideKm)} riding, ${Math.round(d.rideGain)} m climb` : '');
   function buildState() { // the copied plan, plus every change made here, with the days in their current order
     const st = clone(BASE), e = store.ed, o = lockedOrder();
     Object.keys(e.custom).forEach(id => { st.customActivities = st.customActivities.filter(a => a.id !== id); if (e.custom[id]) st.customActivities.push(e.custom[id]); });
@@ -201,7 +210,7 @@
   function readEngine() {
     try {
       if (ENG.setDone) ENG.setDone(inTrip ? todayIdx : -1, Object.keys(store.done[todayIso] || {}));
-      DER = ENG.days();
+      DER = ENG.days(); DER.forEach(splitEffort);
       ACT = {}; ENG.places().forEach(a => { ACT[a.id] = a; });
     } catch (e) { DER = null; }
   }
@@ -241,7 +250,7 @@
   function day(slot) {
     const si = order()[slot];
     if (DER && DER[slot]) return Object.assign({}, DER[slot], { slot, src: si, moved: si !== slot, edited: edited(si) });
-    return Object.assign({ warns: [], camps: [], live: true }, TRIP.days[si], { slot, src: si, date: TRIP.days[slot].date, moved: si !== slot });
+    return splitEffort(Object.assign({ warns: [], camps: [], live: true }, TRIP.days[si], { slot, src: si, date: TRIP.days[slot].date, moved: si !== slot }));
   }
   function nightOf(slot) { // where the van is at the end of that day
     if (slot < 0) return null;
@@ -365,7 +374,7 @@
     if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
       <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
-    h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
+    h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.footGain} m</div><div class="lab">climb on foot</div></div>
       <div><div class="num">${hm(d.drive)}</div><div class="lab">driving${d.live ? '' : ', estimate'}</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
     h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
       <div id="econtrols">${addControls()}</div><div id="eresults">${addResults(d)}</div></div>`;
@@ -486,9 +495,10 @@
 
     h += `<div class="card"><div class="row spread"><h2>The whole day</h2><span class="pill l${d.level}">${LEVEL[d.level]}</span></div>
       <div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div>
-      <div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
+      <div><div class="num">${d.footGain} m</div><div class="lab">climb on foot</div></div>
       <div><div class="num">${hm(d.drive)}</div><div class="lab">${d.ferry ? 'driving and ferry' : 'driving'}</div></div>
       <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
+    if (rideText(d)) h += `<p class="small">Riding: ${rideText(d)}.</p>`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
     if (d.warns.length) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
@@ -518,7 +528,9 @@
     // Tomorrow
     if (shown < N - 1) {
       const t = day(shown + 1), bits = [];
-      if (t.km || t.gain) bits.push(`${km(t.km)} and ${t.gain} m of climb, about ${hm(t.total - t.drive)} of activity`);
+      if (t.km || t.footGain) bits.push(`${km(t.km)} on foot with ${t.footGain} m of climb`);
+      if (rideText(t)) bits.push(rideText(t));
+      if (t.total - t.drive > 0) bits.push(`about ${hm(t.total - t.drive)} of activity`);
       if (t.ferry && t.drive > t.ferry) bits.push(`${hm(t.drive - t.ferry)} of driving and ${hm(t.ferry)} on the ferry`); else if (t.ferry) bits.push(`${hm(t.ferry)} on the ferry`); else if (t.drive) bits.push(`${hm(t.drive)} of driving`);
       const need = realActs(t).filter(a => a.book && !a.booked).map(a => short(a.name));
       const warn = t.level > 0 || need.length || t.hol;
@@ -592,9 +604,9 @@
     let run = 0, best = 0; ds.forEach(d => { run = d.level > 0 ? run + 1 : 0; best = Math.max(best, run); });
     const rest = ds.filter(d => !d.km && !d.gain && !d.paddle && d.total - d.drive < 2).length, big = ds.filter(d => d.level === 1).length, vbig = ds.filter(d => d.level === 2).length;
     return `<p><b>${esc(dlabel(ds[0].date))}${ds.length > 1 ? ' to ' + esc(dlabel(ds[ds.length - 1].date)) : ''}</b> · ${ds.length} ${ds.length === 1 ? 'day' : 'days'}</p>
-      <div class="stats four"><div><div class="num">${km(sum('km'))}</div><div class="lab">on foot</div></div><div><div class="num">${Math.round(sum('gain'))} m</div><div class="lab">climb</div></div>
+      <div class="stats four"><div><div class="num">${km(sum('km'))}</div><div class="lab">on foot</div></div><div><div class="num">${Math.round(sum('footGain'))} m</div><div class="lab">climb on foot</div></div>
       <div><div class="num">${hm(sum('paddle'))}</div><div class="lab">paddling</div></div><div><div class="num">${hm(sum('drive'))}</div><div class="lab">driving</div></div></div>
-      <p class="small">${hm(sum('total'))} in all. ${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
+      <p class="small">${sum('rideKm') || sum('rideGain') ? 'Riding: ' + km(sum('rideKm')) + ', ' + Math.round(sum('rideGain')) + ' m climb. ' : ''}${hm(sum('total'))} in all. ${big} big ${big === 1 ? 'day' : 'days'}, ${vbig} very big, ${rest} easy or rest ${rest === 1 ? 'day' : 'days'}.${best > 1 ? ' Longest run of big days in a row: ' + best + '.' : ''}</p>`;
   }
   function loadHtml() {
     if (!DER) return '';
@@ -667,7 +679,7 @@
   }
   function planRow(s, extra) {
     const d = day(s), isT = inTrip && s === todayIdx;
-    const sub = [d.km ? km(d.km) : '', d.gain ? d.gain + ' m' : '', d.drive ? hm(d.drive) + ' drive' : ''].filter(Boolean).join(' · ');
+    const sub = [d.km || d.footGain ? km(d.km) + ' on foot, ' + d.footGain + ' m' : '', d.rideKm || d.rideGain ? km(d.rideKm) + ' ride, ' + d.rideGain + ' m' : '', d.drive ? hm(d.drive) + ' drive' : ''].filter(Boolean).join(' · ');
     return { d, isT, top: `<span class="grow"><span class="small">${esc(dlabel(d.date))}${isT ? ' · today' : ''}${d.hol ? ' · ' + esc(d.hol) : ''}${d.moved ? (extra ? ' · was ' + esc(dlabel(TRIP.days[d.src].date)) : ' · moved') : ''}</span><br>
         <span class="title">${esc(title(d))}</span><br><span class="small">${esc(sub)}</span></span>` };
   }
@@ -936,7 +948,7 @@
       const th = things(d), nd = th.filter(x => done[x.name]).length;
       h += `<div class="card" id="j${s}"><div class="row spread"><div class="grow"><span class="eyebrow small">${esc(dlabel(d.date))}${s === todayIdx && inTrip ? ' · today' : ''}</span><br><b>${esc(title(d))}</b></div>
         ${th.length ? `<span class="pill plain">${nd} of ${th.length} ticked</span>` : ''}</div>
-        <div class="small">Planned: ${[d.km ? km(d.km) : '', d.gain ? d.gain + ' m climb' : '', d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
+        <div class="small">Planned: ${[d.km || d.footGain ? km(d.km) + ' on foot, ' + d.footGain + ' m climb' : '', rideText(d), d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
       gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
       tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
       if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${phSrc(p)}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${p.id}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
@@ -1280,7 +1292,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '25';
+  const APP_VERSION = '26';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
