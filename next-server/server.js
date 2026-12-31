@@ -28,31 +28,91 @@ const PERSON = process.env.PERSON || 'conor';
 const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
 
 // ── Garmin access token: lasts up to 24 hours, there are no refresh tokens ──
-let token = null; // { value, exp }
+// Garmin limits how often a token may be asked for and does not publish the number, so:
+// the token is kept in the database (encrypted with the Garmin key) and survives sleep and
+// restarts; only one request for a token is ever in flight; and when Garmin says wait (429),
+// nothing at all is sent to Garmin until the wait is over. The wait is kept in the database too.
+let token = null;   // { value, exp }
+let wait = { until: 0, fails: 0 };
+let loaded = null, asking = null;
 function jwtExp(t) {
   try { return JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).exp * 1000; } catch (e) { return 0; }
 }
+const encKey = () => crypto.createHash('sha256').update('garmin-token|' + (process.env.GARMIN_API_KEY || '').trim()).digest();
+function seal(text) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', encKey(), iv);
+  return Buffer.concat([iv, c.update(text, 'utf8'), c.final(), c.getAuthTag()]).toString('base64');
+}
+function unseal(b64) {
+  const b = Buffer.from(b64, 'base64'), d = crypto.createDecipheriv('aes-256-gcm', encKey(), b.subarray(0, 12));
+  d.setAuthTag(b.subarray(b.length - 16));
+  return Buffer.concat([d.update(b.subarray(12, b.length - 16)), d.final()]).toString('utf8');
+}
+function loadGarmin() { // once per start: read the saved token and any wait
+  if (!loaded) loaded = (async () => {
+    try {
+      const r = await (await db()).query(`select v from kv where name = 'garmin'`);
+      const v = r.rows[0] && r.rows[0].v;
+      if (!v) return;
+      wait = { until: v.until || 0, fails: v.fails || 0 };
+      if (v.token && v.exp > Date.now()) token = { value: unseal(v.token), exp: v.exp };
+    } catch (e) { if (e.code !== 'no_db') console.log('saved Garmin token not read:', e.code || e.name); }
+  })();
+  return loaded;
+}
+async function saveGarmin() {
+  try {
+    const v = { until: wait.until, fails: wait.fails, token: token ? seal(token.value) : null, exp: token ? token.exp : 0 };
+    await (await db()).query(`insert into kv (name, v) values ('garmin', $1) on conflict (name) do update set v = excluded.v`, [JSON.stringify(v)]);
+  } catch (e) { if (e.code !== 'no_db') console.log('Garmin token not saved:', e.code || e.name); }
+}
+function waiting() {
+  const left = Math.ceil((wait.until - Date.now()) / 1000);
+  if (left > 0) { const e = problem(429, 'garmin_wait', 'Garmin has asked us to wait before trying again.'); e.extra = { until: wait.until, seconds: left }; return e; }
+  return null;
+}
+async function backOff(r, what) { // Garmin said 429: honour Retry-After, else 15 min, doubling, up to 6 hours
+  const ra = r.headers.get('retry-after');
+  let secs = ra && /^\d+$/.test(ra.trim()) ? +ra : ra && Date.parse(ra) ? (Date.parse(ra) - Date.now()) / 1000 : 0;
+  wait.fails++;
+  if (!(secs > 0)) secs = Math.min(15 * 60 * 2 ** (wait.fails - 1), 6 * 3600);
+  secs = Math.min(Math.max(secs, 60), 24 * 3600);
+  wait.until = Date.now() + secs * 1000;
+  console.log('garmin 429 on', what, '| retry-after:', ra || 'none', '| headers:', [...r.headers.keys()].filter(h => /rate|limit|retry/i.test(h)).map(h => h + '=' + r.headers.get(h)).join(' ') || 'none', '| waiting', Math.round(secs), 's');
+  await saveGarmin();
+  return waiting();
+}
 async function getToken(force) {
-  if (!force && token && token.exp - Date.now() > 60 * 60 * 1000) return token.value;
+  await loadGarmin();
+  if (!force && token && token.exp - Date.now() > 10 * 60 * 1000) return token.value;
   const key = process.env.GARMIN_API_KEY;
   if (!key) throw problem(503, 'no_key', 'The Garmin key has not been added to the server yet.');
-  const r = await fetch(BASE + TOKEN_PATH, { method: 'POST', headers: { Authorization: 'ApiKey ' + key.trim() } });
-  const text = (await r.text()).trim();
-  if (r.status === 401 || r.status === 403) throw problem(502, 'bad_key', 'Garmin did not accept the key. It may have expired or been deleted.');
-  if (!r.ok) throw problem(502, 'garmin_down', 'Garmin answered ' + r.status + ' when asked for a token.');
-  let value = text;
-  if (text.startsWith('{')) { const j = JSON.parse(text); value = j.access_token || j.accessToken || j.token; }
-  value = String(value || '').replace(/^"|"$/g, '');
-  if (!value) throw problem(502, 'garmin_down', 'Garmin sent an empty token.');
-  token = { value, exp: jwtExp(value) || Date.now() + 23 * 60 * 60 * 1000 };
-  return value;
+  const w = waiting(); if (w) throw w;
+  if (!asking) asking = (async () => {
+    const r = await fetch(BASE + TOKEN_PATH, { method: 'POST', headers: { Authorization: 'ApiKey ' + key.trim() } });
+    const text = (await r.text()).trim();
+    console.log('garmin token request answered', r.status);
+    if (r.status === 429) throw await backOff(r, 'token');
+    if (r.status === 401 || r.status === 403) throw problem(502, 'bad_key', 'Garmin did not accept the key. It may have expired or been deleted.');
+    if (!r.ok) { wait.until = Date.now() + 2 * 60 * 1000; throw problem(502, 'garmin_down', 'Garmin answered ' + r.status + ' when asked for a token.'); }
+    let value = text;
+    if (text.startsWith('{')) { const j = JSON.parse(text); value = j.access_token || j.accessToken || j.token; }
+    value = String(value || '').replace(/^"|"$/g, '');
+    if (!value) throw problem(502, 'garmin_down', 'Garmin sent an empty token.');
+    token = { value, exp: jwtExp(value) || Date.now() + 23 * 60 * 60 * 1000 };
+    wait = { until: 0, fails: 0 };
+    await saveGarmin();
+    return value;
+  })().finally(() => { asking = null; });
+  return asking;
 }
 async function garmin(path, binary) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const t = await getToken(attempt > 0);
+    const w = waiting(); if (w) throw w;
     const r = await fetch(BASE + path, { headers: { Authorization: 'Bearer ' + t, Accept: binary ? '*/*' : 'application/json' } });
-    if (r.status === 401 && attempt === 0) continue; // token went stale: get a new one once
-    if (r.status === 429) throw problem(429, 'slow_down', 'Garmin asked us to slow down. Try again in a few minutes.');
+    if (r.status === 401 && attempt === 0) { token = null; continue; } // token went stale: get a new one once
+    if (r.status === 429) throw await backOff(r, path.split('?')[0].replace(/\d{4,}/g, 'N'));
     if (!r.ok) throw problem(502, 'garmin_down', 'Garmin answered ' + r.status + ' for ' + path.split('?')[0]);
     return binary ? Buffer.from(await r.arrayBuffer()) : r.json();
   }
@@ -87,7 +147,7 @@ function toWorkout(a) {
 const listCache = new Map(); // "from|to" -> { at, items }
 async function listWorkouts(from, to) {
   const k = from + '|' + to, hit = listCache.get(k);
-  if (hit && Date.now() - hit.at < 3 * 60 * 1000) return hit.items;
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.items;
   const items = [];
   for (let start = 0; start < 400; start += 50) {
     const page = await garmin(`/activitylist-service/activities/search/activities?start=${start}&limit=50&startDate=${from}&endDate=${to}`);
@@ -142,6 +202,7 @@ function db() {
     pool = new pg.Pool({ connectionString: url, max: 3, ssl: /sslmode=require|\.render\.com/.test(url) ? { rejectUnauthorized: false } : undefined });
     ready = pool.query(`create sequence if not exists entries_seq;
       create table if not exists entries (k text primary key, v jsonb, t bigint not null, by text, seq bigint not null);
+      create table if not exists kv (name text primary key, v jsonb);
       create index if not exists entries_seq_idx on entries (seq);`);
     ready.catch(() => { pool = null; });
   }
@@ -220,7 +281,7 @@ export const server = http.createServer(async (req, res) => {
     return send(404, { error: 'not_found' });
   } catch (e) {
     if (!e.status) console.error('error:', e.message);
-    send(e.status || 500, { error: e.code || 'server', message: e.status ? e.message : 'Something went wrong on the server.' });
+    send(e.status || 500, Object.assign({ error: e.code || 'server', message: e.status ? e.message : 'Something went wrong on the server.' }, e.extra || {}));
   }
 });
 

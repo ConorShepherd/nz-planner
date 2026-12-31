@@ -1,6 +1,6 @@
 // Keeps the app's files on the phone so it opens with no signal.
 // Tries the network first so a new version arrives when there is signal.
-const CACHE = 'trip-companion-v5';
+const CACHE = 'trip-companion-v6';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'data.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

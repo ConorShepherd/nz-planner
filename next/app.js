@@ -16,6 +16,7 @@
   // Things made before syncing existed get ids, so each can be sent on its own
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   if (!store.dev) store.dev = newId();
+  if (!store.plan) store.plan = {};
   if (!store.meta) store.meta = {};
   if (!store.seq) store.seq = 0;
   Object.keys(store.photos).forEach(d => { store.photos[d] = store.photos[d].map(x => typeof x === 'string' ? { id: newId(), src: x } : x); });
@@ -31,12 +32,13 @@
   }
 
   // ── Changes, one entry each, so two phones can be merged ──
-  // Keys: done|date|stop, note|date, order, track|date|id, photo|date|id
+  // Keys: done|date|stop, note|date, order, plan|day, track|date|id, photo|date|id
   function valueOf(k) {
     const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
     if (kind === 'done') return (store.done[d] && store.done[d][id]) ? true : null;
     if (kind === 'note') return store.notes[d] || null;
     if (kind === 'order') return store.order || null;
+    if (kind === 'plan') return store.plan[d] || null;
     if (kind === 'track') return (store.tracks[d] || []).find(t => t.id === id) || null;
     if (kind === 'photo') { const x = (store.photos[d] || []).find(t => t.id === id); return x ? x.src : null; }
     return null;
@@ -46,6 +48,7 @@
     if (kind === 'done') { const m = store.done[d] = store.done[d] || {}; if (v) m[id] = true; else delete m[id]; }
     else if (kind === 'note') { if (v) store.notes[d] = v; else delete store.notes[d]; }
     else if (kind === 'order') store.order = Array.isArray(v) && v.length === N ? v : null;
+    else if (kind === 'plan') { if (v) store.plan[d] = v; else delete store.plan[d]; }
     else if (kind === 'track') { const a = (store.tracks[d] = (store.tracks[d] || []).filter(t => t.id !== id)); if (v) a.push(v); }
     else if (kind === 'photo') { const a = (store.photos[d] = (store.photos[d] || []).filter(t => t.id !== id)); if (v) a.push({ id, src: v }); }
   }
@@ -84,11 +87,47 @@
   // order[slot] = which original day's contents sit on that date.
   let draft = null;
   function order() { return draft || store.order || TRIP.days.map((_, i) => i); }
-  function day(slot) {
-    const src = TRIP.days[order()[slot]];
-    return Object.assign({}, src, { slot, date: TRIP.days[slot].date, moved: order()[slot] !== slot });
-  }
   const isOption = a => /^OR /.test(a.name);
+  // Every place the planner knows, plus anything already in the trip (custom stops, your notes, bookings)
+  const CAT = window.CATALOG || { acts: {}, camps: {}, zones: {} };
+  const ACT = {};
+  Object.keys(CAT.acts).forEach(id => { const a = CAT.acts[id]; ACT[id] = { id, name: a.n, zone: a.z, types: a.ty, dist: a.d, gain: a.g, hrs: a.h, c: a.c, notes: a.t, book: !!a.b, booked: false, my: '', custom: false }; });
+  TRIP.days.forEach(d => d.acts.forEach(a => { ACT[a.id] = Object.assign(ACT[a.id] || {}, a); }));
+  const CAMPS = [];
+  Object.keys(CAT.camps).forEach(z => CAT.camps[z].forEach(c => { if (c.c && !CAMPS.some(x => x.name === c.n)) CAMPS.push({ name: c.n, type: c.ty, c: c.c, link: c.l, walkIn: !!c.w, sc: !!c.sc }); }));
+  const canEdit = Object.keys(CAT.acts).length > 0;
+
+  function day(slot) {
+    const si = order()[slot], src = TRIP.days[si], ed = store.plan[si];
+    const d = Object.assign({}, src, { slot, src: si, date: TRIP.days[slot].date, moved: si !== slot });
+    if (ed) rebuild(d, ed, slot);
+    return d;
+  }
+  function nightOf(slot) { // where the van is at the end of that day
+    if (slot < 0) return null;
+    const d = day(slot);
+    if (d.camp && d.camp.c && !d.camp.walkIn) return { name: d.camp.name, c: d.camp.c };
+    const s = d.stops.filter(x => x.c);
+    return s.length ? s[s.length - 1] : (d.from || null);
+  }
+  // An edited day is worked out again from its stops. Driving is an estimate from straight-line
+  // distance (1.3 for bends, 60 km/h), not the routed time the old planner gives.
+  function rebuild(d, ed, slot) {
+    d.edited = true;
+    d.acts = (ed.acts || []).map(id => ACT[id]).filter(Boolean);
+    if (ed.camp !== undefined) d.camp = ed.camp;
+    const real = d.acts.filter(a => !isOption(a));
+    d.stops = real.filter(a => a.c).map(a => ({ name: a.name, c: a.c }));
+    if (d.camp && d.camp.c && !d.camp.walkIn) d.stops.push({ name: d.camp.name, c: d.camp.c });
+    if (slot > 0) d.from = nightOf(slot - 1) || d.from;
+    let far = 0, prev = d.from && d.from.c;
+    d.stops.forEach(s => { if (prev) far += hav(prev, s.c); prev = s.c; });
+    d.drive = Math.round(far * 1.3 / 60 * 100) / 100;
+    d.km = Math.round(real.reduce((n, a) => n + (a.dist || 0), 0) * 10) / 10;
+    d.gain = real.reduce((n, a) => n + (a.gain || 0), 0);
+    d.total = d.drive + real.reduce((n, a) => n + (a.hrs || 0), 0);
+    d.level = (d.total > 13 || d.gain > 1400 || d.km > 30) ? 2 : (d.total > 10 || d.gain > 800 || d.km > 20) ? 1 : 0;
+  }
   const realActs = d => d.acts.filter(a => !isOption(a));
   const short = n => n.split(' — ')[0].replace(/^OR /, '');
   function title(d) {
@@ -121,7 +160,46 @@
   const wx = {}; // weather already fetched, by date
   function doneSet(d) { return store.done[d.date] || {}; }
 
+  // ── Editing a day ────────────────────────────────────
+  let editing = false, equery = '', campChoices = [];
+  const campOf = c => c ? { name: c.name, type: c.type, c: c.c, link: c.link || '', walkIn: !!c.walkIn } : null;
+  function edOf(d) { const e = store.plan[d.src]; return e ? { acts: (e.acts || []).slice(), camp: e.camp === undefined ? campOf(d.camp) : e.camp } : { acts: d.acts.map(a => a.id), camp: campOf(d.camp) }; }
+  function setEd(d, e) { store.plan[d.src] = e; touch('plan|' + d.src); save(); render(true); }
+  function anchor(d, end) { // a point to measure "how far away" from
+    const s = d.stops.filter(x => x.c);
+    if (s.length) return (end ? s[s.length - 1] : s[0]).c;
+    return (d.from && d.from.c) || ((nightOf(d.slot - 1) || {}).c) || null;
+  }
+  const actLine = a => [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ');
+  function addResults(d) {
+    const here = anchor(d, true), q = equery.trim().toLowerCase(), have = new Set(d.acts.map(a => a.id));
+    let list = Object.values(ACT).filter(a => !have.has(a.id) && !isOption(a) && (!q || (a.name + ' ' + (a.zone || '')).toLowerCase().includes(q)));
+    list = list.map(a => ({ a, far: here && a.c ? hav(here, a.c) : 9999 })).sort((x, y) => x.far - y.far).slice(0, q ? 20 : 8);
+    if (!list.length) return `<p class="small">Nothing in the places list matches that.</p>`;
+    return `<ul class="stops">` + list.map(x => `<li><div class="grow"><b>${esc(x.a.name)}</b><div class="small">${esc([x.a.zone, actLine(x.a), x.far < 9999 ? Math.round(x.far) + ' km away' : ''].filter(Boolean).join(' · '))}</div></div><button class="btn-small" data-eadd="${esc(x.a.id)}" aria-label="Add ${esc(x.a.name)}">Add</button></li>`).join('') + `</ul>`;
+  }
+  function renderEdit(d) {
+    let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span><span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
+      <div class="row spread"><h1>Edit the day</h1><button id="edone" class="btn-main">Done</button></div>
+      <div class="card"><h2>Stops, in order</h2>`;
+    h += d.acts.length ? `<ul class="stops">` + d.acts.map((a, i) => `<li><div class="grow"><b>${esc(a.name)}</b><div class="small">${esc(actLine(a))}</div></div>
+      <span class="movers"><button data-eup="${i}" aria-label="Move ${esc(a.name)} earlier" ${i ? '' : 'disabled'}>▲</button><button data-edown="${i}" aria-label="Move ${esc(a.name)} later" ${i < d.acts.length - 1 ? '' : 'disabled'}>▼</button><button data-erm="${i}" aria-label="Remove ${esc(a.name)}">✕</button></span></li>`).join('') + `</ul>` : `<p class="small">No stops on this day yet.</p>`;
+    h += `<div class="stats four"><div><div class="num">${km(d.km)}</div><div class="lab">on foot</div></div><div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
+      <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div><div><span class="pill l${d.level}">${LEVEL[d.level]}</span></div></div></div>`;
+    h += `<div class="card"><label for="eq"><h2>Add a stop</h2></label><input id="eq" type="search" placeholder="Search places, or pick one nearby" value="${esc(equery)}" autocomplete="off" style="font:inherit;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--ground);color:var(--ink)">
+      <div id="eresults">${addResults(d)}</div></div>`;
+    const here = anchor(d, true);
+    campChoices = CAMPS.filter(c => !c.sc && (!d.camp || c.name !== d.camp.name)).map(c => ({ c, far: here ? hav(here, c.c) : 9999 })).sort((x, y) => x.far - y.far).slice(0, 8);
+    h += `<div class="card"><h2>Where you sleep</h2><div class="row spread"><div class="grow"><b>${d.camp ? esc(d.camp.name) : 'No campsite chosen'}</b>${d.camp ? `<div class="small">${esc(campKind(d.camp))}</div>` : ''}</div>${d.camp ? `<button class="btn-small" data-ecamp="-1">Clear</button>` : ''}</div>
+      <p class="small">Nearest to the day's last stop. Sites for certified self-contained vans only are left out.</p>
+      <ul class="stops">` + campChoices.map((x, i) => `<li><div class="grow"><b>${esc(x.c.name)}</b><div class="small">${esc(campKind(x.c))}${x.far < 9999 ? ' · ' + Math.round(x.far) + ' km away' : ''}</div></div><button class="btn-small" data-ecamp="${i}" aria-label="Sleep at ${esc(x.c.name)}">Choose</button></li>`).join('') + `</ul></div>`;
+    if (store.plan[d.src]) h += `<button id="erevert" class="btn-small">Put this day back as it was in the copied plan</button>`;
+    h += `<p class="note">Edits are saved on this phone and shared with the other one. They change this app only, not the old planner. Driving times on an edited day are estimates.</p>`;
+    view.innerHTML = h;
+  }
+
   function renderToday() {
+    if (editing && canEdit) return renderEdit(day(shown));
     const d = day(shown), isToday = inTrip && shown === todayIdx, done = doneSet(d);
     const stops = d.stops.filter(s => s.c);
     const next = stops.find(s => !done[s.name]);
@@ -136,7 +214,7 @@
     if (d.hol) h += `<div><span class="pill l1">${esc(d.hol)}: expect shops and tours closed or busy</span></div>`;
 
     if (!stops.length) {
-      h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">No stops with a map point on this day.</p></div>`;
+      h += `<div class="card"><h2>${esc(title(d))}</h2><p class="small">No stops with a map point on this day.</p>${canEdit ? `<button id="eopen2" class="btn-main">Add stops to this day</button>` : ''}</div>`;
     } else if (!next) {
       h += `<div class="hero"><div class="eyebrow">Day done</div><div class="name">${esc(title(d))}</div>
         <div class="row"><button id="undo" class="btn-ghost grow">Untick everything</button></div></div>`;
@@ -157,7 +235,8 @@
       <div><div class="num">${d.gain} m</div><div class="lab">climb</div></div>
       <div><div class="num">${hm(d.drive)}</div><div class="lab">driving</div></div>
       <div><div class="num">${hm(d.total)}</div><div class="lab">in all</div></div></div>`;
-    if (d.moved) h += `<p class="small">This day was moved in the prototype, so its driving time is from its old place in the plan.</p>`;
+    if (d.edited) h += `<p class="small">You edited this day here, so its driving time is an estimate.</p>`;
+    else if (d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
     if (stops.length) {
       h += `<ul class="stops">` + stops.map(s => {
         const a = d.acts.find(x => x.name === s.name), on = !!done[s.name];
@@ -171,6 +250,7 @@
       }).join('') + `</ul>`;
       h += mapsLinks(d, isToday).map(l => `<a class="btn btn-main" href="${esc(l.url)}" target="_blank" rel="noopener">${l.label}</a>`).join('');
     }
+    if (canEdit) h += `<button id="eopen" class="btn-small">Edit this day</button>`;
     const opts = d.acts.filter(isOption);
     if (opts.length) h += opts.map(a => `<p class="small"><b>Still open:</b> ${esc(a.name.replace(/^OR /, ''))}</p>`).join('');
     h += `</div>`;
@@ -348,7 +428,7 @@
     const opt = { headers: { Authorization: 'Bearer ' + window.TRIP_SYNC_TOKEN }, signal: ctl.signal };
     if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     return fetch(SYNC_URL + path, opt)
-      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error || 'http_' + r.status; throw e; } return j; }))
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error || 'http_' + r.status; e.until = j.until; throw e; } return j; }))
       .finally(() => clearTimeout(timer));
   }
   const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -365,6 +445,7 @@
       }
     }
   }
+  const waitText = t => 'Garmin has asked us to wait before asking again. Nothing is wrong with your signal or your key. Try Sync now after ' + new Date(t + 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.';
   function gSay(msg, busy) { gstate = { busy: !!busy, msg }; const el = document.getElementById('gbox'); if (el) el.innerHTML = gBox(); }
   function gBox() {
     const when = store.garmin.last ? 'Last synced ' + new Date(store.garmin.last).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not synced yet.';
@@ -373,6 +454,7 @@
   }
   async function syncGarmin() {
     if (!canSync() || gstate.busy) return;
+    if (store.garmin.wait > Date.now()) return gSay(waitText(store.garmin.wait), false); // Garmin said wait: don't ask at all
     gSay('Asking Garmin…', true);
     try {
       const j = await api(`/workouts?from=${TRIP.days[0].date}&to=${todayIso > TRIP.days[N - 1].date ? TRIP.days[N - 1].date : todayIso}`, 30000, null, () => gSay('The server was asleep and is waking. This takes up to a minute…', true));
@@ -389,13 +471,17 @@
       const n = (j.workouts || []).length;
       gSay(n ? `${n} ${n === 1 ? 'activity' : 'activities'} found. Fetching the recorded lines…` : 'No activities found for the trip dates yet.', need.length > 0);
       if (tab === 'journal') render(true);
-      for (const w of need.slice(0, 12)) {
-        try { const t = await api('/workouts/' + w.id + '/track'); w.pts = t.pts || []; w.prof = t.prof || []; save(); } catch (e) { if (e.code === 'slow_down') break; }
+      for (const w of need.slice(0, 5)) { // a few per sync, newest first: Garmin's daily allowance is small
+        try { const t = await api('/workouts/' + w.id + '/track'); w.pts = t.pts || []; w.prof = t.prof || []; save(); }
+        catch (e) { if (e.code === 'garmin_wait') { store.garmin.wait = e.until || Date.now() + 15 * 60000; save(); } break; }
+        await pause(1200);
       }
       gSay('', false);
       if (tab === 'journal' || tab === 'map') render(true);
     } catch (e) {
-      gSay(e.code === 'no_key' ? 'The Garmin key has not been added to the server yet.'
+      if (e.code === 'garmin_wait') { store.garmin.wait = e.until || Date.now() + 15 * 60000; save(); }
+      gSay(e.code === 'garmin_wait' ? waitText(store.garmin.wait)
+        : e.code === 'no_key' ? 'The Garmin key has not been added to the server yet.'
         : e.code === 'bad_key' ? 'Garmin did not accept the key. It may have expired; make a new one and replace it in Render.'
         : e.code === 'locked' ? 'The server did not accept this phone. Reload the page and try again.'
         : e.name === 'AbortError' || e instanceof TypeError ? 'Could not reach the server. Check the signal and try again.'
@@ -442,7 +528,7 @@
       sstate = { ok: true, at: Date.now(), why: '' };
     } catch (e) { sstate = { ok: false, at: sstate.at, why: e.code || 'offline' }; }
     sbusy = false; save();
-    const typing = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+    const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
     if (changed && !typing && !draft) render(true); else paintPill();
   }
 
@@ -466,7 +552,7 @@
         ${jmsg[d.date] ? `<p class="small" role="status">${esc(jmsg[d.date])}</p>` : ''}</div>`;
     }
     view.innerHTML = h;
-    if (canSync() && !gstate.busy && Date.now() - store.garmin.last > 10 * 60 * 1000 && !gstate.msg) syncGarmin();
+    if (canSync() && !gstate.busy && Date.now() - store.garmin.last > 60 * 60 * 1000 && !(store.garmin.wait > Date.now()) && !gstate.msg) syncGarmin();
   }
   function parseGpx(text, fname) {
     const doc = new DOMParser().parseFromString(text, 'application/xml');
@@ -516,6 +602,7 @@
     const t = (location.hash || '').slice(1);
     const nt = TABS[t] ? t : 'today';
     if (draft && nt !== 'plan') draft = null; // leaving Plan drops an unfinished move
+    if (nt !== 'today') editing = false;
     tab = nt; render(false);
     if (tab === 'plan' && !draft) { const el = document.getElementById('d' + todayIdx); if (el) el.scrollIntoView({ block: 'start' }); }
   }
@@ -526,7 +613,14 @@
     const b = e.target.closest('button, circle');
     if (!b) return;
     const ds = b.dataset;
-    if (b.id === 'prev') { shown--; render(false); }
+    if (b.id === 'eopen' || b.id === 'eopen2') { editing = true; equery = ''; render(false); }
+    else if (b.id === 'edone') { editing = false; render(false); }
+    else if (b.id === 'erevert') { const d = day(shown); delete store.plan[d.src]; touch('plan|' + d.src); save(); render(true); }
+    else if (ds.eadd != null) { const d = day(shown), e = edOf(d); e.acts.push(ds.eadd); equery = ''; setEd(d, e); }
+    else if (ds.erm != null) { const d = day(shown), e = edOf(d); e.acts.splice(+ds.erm, 1); setEd(d, e); }
+    else if (ds.eup != null || ds.edown != null) { const d = day(shown), e = edOf(d), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [e.acts[i], e.acts[j]] = [e.acts[j], e.acts[i]]; setEd(d, e); }
+    else if (ds.ecamp != null) { const d = day(shown), e = edOf(d); e.camp = +ds.ecamp < 0 ? null : campOf(campChoices[+ds.ecamp].c); setEd(d, e); }
+    else if (b.id === 'prev') { shown--; render(false); }
     else if (b.id === 'next') { shown++; render(false); }
     else if (b.id === 'back') { shown = todayIdx; render(false); }
     else if (b.id === 'undo') { const dt = day(shown).date, names = Object.keys(store.done[dt] || {}); delete store.done[dt]; names.forEach(n => touch('done|' + dt + '|' + n)); save(); render(true); }
@@ -547,6 +641,7 @@
     else if (ds.delphoto) { const [dt, id] = ds.delphoto.split('|'); store.photos[dt] = store.photos[dt].filter(t => t.id !== id); touch('photo|' + dt + '|' + id); save(); render(true); }
   });
   view.addEventListener('input', e => {
+    if (e.target.id === 'eq') { equery = e.target.value; const box = document.getElementById('eresults'); if (box) box.innerHTML = addResults(day(shown)); return; }
     const dt = e.target.dataset && e.target.dataset.note;
     if (dt) { store.notes[dt] = e.target.value; touch('note|' + dt); save(); }
   });
@@ -627,7 +722,7 @@
   } else document.getElementById('view').innerHTML = '<h1>Trip companion</h1><p>The trip data did not load. Check the connection and reload.</p>';
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '5';
+  const APP_VERSION = '6';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
