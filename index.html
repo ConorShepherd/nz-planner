@@ -1280,7 +1280,8 @@ button.route-stop { padding: 5px 10px; margin-right: 0; border: 1px solid var(--
   opacity: 0;
   transition: all 0.25s;
   pointer-events: none;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   z-index: 300;
 }
 .sync-toast.show {
@@ -2501,14 +2502,40 @@ function getDefaultCampIdx(dayIdx) {
   return best;
 }
 
-// A chosen camp is a position in one zone's list. When an edit moves a night to another zone,
-// that position would point at some other place there, shown as if it had been chosen. Drop it.
-function editDays(fn) {
-  const before = DAYS.map((_, i) => getNightZone(i));
+// A chosen camp is saved as its position in the night's zone list. A choice kept from another zone
+// (you turned the evening drive off, but still sleep where you said) is saved as "Zone#position".
+// Older copies of the app can't read that form: they show their automatic pick and leave the choice alone.
+function getKeptCamp(dayIdx) {
+  const m = /^(.+)#(\d+)$/.exec(state.selectedCamp[`day-${dayIdx}`]);
+  const camp = m && getZoneCampsites(m[1])[+m[2]];
+  return camp ? { camp, zone: m[1] } : null;
+}
+
+// Make a change that can move a night to another zone. A plain position would then point at some other
+// place there, shown as if it had been chosen. With keepCamps the choice is kept as it was; otherwise
+// it is cleared. Either way the app says so: a choice must never disappear silently.
+function editDays(fn, keepCamps) {
+  const nights = () => DAYS.map((_, i) => getNightZone(i));
+  const before = nights(), camps = DAYS.map((_, i) => getDayCamp(i));
   fn();
+  const after = nights(), kept = [], cleared = [];
   DAYS.forEach((d, i) => {
-    if (state.selectedCamp[d.id] !== undefined && getNightZone(i) !== before[i]) delete state.selectedCamp[d.id];
+    const pick = state.selectedCamp[d.id];
+    if (pick === undefined || after[i] === before[i]) return;
+    const from = getKeptCamp(i);
+    if (from && from.zone === after[i]) { // back where the choice was made
+      state.selectedCamp[d.id] = +pick.slice(pick.lastIndexOf('#') + 1);
+    } else if (keepCamps && after[i] && camps[i]) {
+      if (!from) state.selectedCamp[d.id] = `${before[i]}#${pick}`;
+      kept.push(i);
+    } else {
+      delete state.selectedCamp[d.id];
+      if (camps[i]) cleared.push(i);
+    }
   });
+  const say = i => `${camps[i].name} (${dayDate(i)})`;
+  if (cleared.length) showToast(`Campsite choice cleared, because the night moved: ${cleared.map(say).join(', ')}. Pick again if needed.`, 8000);
+  else if (kept.length) showToast(`Still sleeping at ${kept.map(say).join(', ')}. Change it on that day if you need to.`, 6000);
 }
 
 // Get the effective camp index for a day (user selection or smart default)
@@ -2516,8 +2543,9 @@ function getEffectiveCampIdx(dayIdx) {
   const dayId = `day-${dayIdx}`;
   if (state.selectedCamp[dayId] !== undefined) {
     // Validate against the list the choice was made from (tonight's zone)
-    const sites = getDayCampOptions(dayIdx);
+    const sites = getDayCampOptions(dayIdx), kept = getKeptCamp(dayIdx);
     if (!sites.length) return 0;
+    if (kept) return sites.findIndex(c => c.name === kept.camp.name);
     if (state.selectedCamp[dayId] < sites.length) return state.selectedCamp[dayId];
     // Out of range: show the default, but keep the choice. An older copy of the app may
     // not have that campsite yet, and must not remove it from the shared plan.
@@ -2530,7 +2558,7 @@ function getDayCamp(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return null;
   // If we drove to next day's zone this evening, sleep there instead
-  const sites = getZoneCampsites(getNightZone(dayIdx));
+  const sites = getDayCampOptions(dayIdx);
   if (!sites.length) return null;
   const idx = getEffectiveCampIdx(dayIdx);
   return sites[idx] || sites[0];
@@ -2541,7 +2569,9 @@ function getDayCampOptions(dayIdx) {
   const acts = getDayActs(`day-${dayIdx}`);
   if (!acts.length) return [];
   // If we drove to next day's zone this evening, show that zone's camps
-  return getZoneCampsites(getNightZone(dayIdx));
+  const sites = getZoneCampsites(getNightZone(dayIdx)), kept = getKeptCamp(dayIdx);
+  // A choice kept from another zone goes last, so the other positions stay the same
+  return kept && !sites.some(c => c.name === kept.camp.name) ? [...sites, kept.camp] : sites;
 }
 
 // Huts and walk-in camps have no road: the van stays at the trailhead.
@@ -2668,7 +2698,11 @@ function allDayLegs() {
         }
       }
       const eveZone = eveDriveZone(i), camp = getDayCamp(i);
-      if (camp && camp.coords && !isWalkIn(camp)) go({ c: camp.coords, zone: getNightZone(i), name: camp.name }, !!eveZone);
+      if (camp && camp.coords && !isWalkIn(camp)) {
+        // A camp kept from another zone means the evening drive only goes as far as that camp
+        const zone = getKeptCamp(i)?.zone || getNightZone(i);
+        go({ c: camp.coords, zone, name: camp.name }, !!eveZone && zone === eveZone);
+      }
       else if (eveZone && zonePoint(eveZone)) go({ ...zonePoint(eveZone), name: eveZone }, true);
     }
     days.push(legs);
@@ -4056,6 +4090,7 @@ function renderDays(){
       e.stopPropagation();
       const dayId = btn.dataset.day;
       const campIdx = parseInt(btn.dataset.camp);
+      if (campIdx === getEffectiveCampIdx(parseInt(dayId.slice(4))) && state.selectedCamp[dayId] !== undefined) return; // already chosen
       state.selectedCamp[dayId] = campIdx;
       renderAll();
       // The sleep point changed, so look up this day and the next again
@@ -4090,7 +4125,7 @@ function renderDays(){
     btn.addEventListener('click', e=>{
       e.stopPropagation();
       const dayId = btn.dataset.day;
-      editDays(()=>{ state.driveEve[dayId] = !state.driveEve[dayId]; });
+      editDays(()=>{ state.driveEve[dayId] = !state.driveEve[dayId]; }, true);
       renderAll();
     });
   });
@@ -4219,11 +4254,11 @@ function draftDays() {
   const at = p => p < order.length ? order[p] : p;
   const acts = i => (live.scheduled[`day-${i}`] || []).map(getAct).filter(Boolean);
   const evening = i => !!live.driveEve[`day-${i}`] && acts(i).length > 0;
-  const out = { scheduled: {}, driveEve: {}, selectedCamp: {} };
+  const out = { scheduled: {}, driveEve: {}, selectedCamp: {} }, followed = new Set();
   for (let p = 0; p < Math.max(DAYS.length, order.length); p++) {
     const from = at(p), next = at(p + 1);
     const put = (part, v) => { if (v !== undefined) out[part][`day-${p}`] = v; };
-    const camp = i => live.selectedCamp[`day-${i}`];
+    const camp = i => { followed.add(i); return live.selectedCamp[`day-${i}`]; };
     put('scheduled', live.scheduled[`day-${from}`] && [...live.scheduled[`day-${from}`]]);
     put('driveEve', live.driveEve[`day-${from}`]);
     // The chosen camp is a position in one zone's list, so it can only follow the day that set the zone:
@@ -4232,6 +4267,8 @@ function draftDays() {
     else if (evening(next)) { if (next > 0 && acts(next - 1).length) put('selectedCamp', camp(next - 1)); }
     else if (!evening(from + 1) || acts(from + 1)[0].baseZone === acts(from).at(-1)?.baseZone) put('selectedCamp', camp(from));
   }
+  // Choices that can't follow their day are cleared by the move, and named when it is locked in
+  draft.lostCamps = DAYS.map((_, i) => i).filter(i => live.selectedCamp[`day-${i}`] !== undefined && !followed.has(i));
   // Anything saved past the end of the trip stays where it is
   for (const part of DRAFT_PARTS) for (const k of Object.keys(live[part])) {
     if (parseInt(k.slice(4)) >= DAYS.length) out[part][k] = live[part][k];
@@ -4279,12 +4316,15 @@ function lockInDraft() {
   if (!draft || !draftMoved()) return;
   if (!draftStillFits()) { endDraft(); renderAll(); showToast('Draft was out of date, so it was discarded'); return; }
   const days = draftDays();
+  const lost = draft.lostCamps.map(i => `${draft.info[i].camp} (${dayDate(i)})`);
   endDraft();
   Object.assign(state, days);
   renderAll(); // saves on this phone now and syncs
   fetchAllDrives();
   goToToday();
-  showToast(navigator.onLine ? 'Locked in ✓' : 'Locked in ✓ Will sync when there is signal');
+  const done = navigator.onLine ? 'Locked in ✓' : 'Locked in ✓ Will sync when there is signal';
+  if (lost.length) showToast(`${done} Campsite choice cleared, because the days around it moved: ${lost.join(', ')}. Pick again if needed.`, 8000);
+  else showToast(done);
 }
 let discardTimer = null;
 function discardDraft() {
@@ -5259,8 +5299,10 @@ function importCSV(event) {
       }
 
       // Merge into state
-      Object.assign(state.scheduled, newScheduled);
-      Object.assign(state.driveEve, newDriveEve);
+      editDays(() => {
+        Object.assign(state.scheduled, newScheduled);
+        Object.assign(state.driveEve, newDriveEve);
+      });
       Object.assign(state.userNotes, newNotes);
       renderAll();
       if (typeof debouncedSave === 'function') debouncedSave();
@@ -5389,12 +5431,12 @@ function showModalState(which) {
 }
 
 let toastTimer = null;
-function showToast(msg) {
+function showToast(msg, ms = 2500) {
   const t = document.getElementById('sync-toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(()=>t.classList.remove('show'), 2500);
+  toastTimer = setTimeout(()=>t.classList.remove('show'), ms);
 }
 
 // Join input — auto-uppercase
