@@ -4,7 +4,16 @@
   "private": true,
   "type": "module",
   "description": "Fetches one person's own Garmin Connect activities for the trip companion app.",
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.js", "test": "node test.js" },
-  "dependencies": { "@garmin/fitsdk": "^21.158.0", "fflate": "^0.8.2" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js && node test-state.js"
+  },
+  "dependencies": {
+    "@garmin/fitsdk": "^21.158.0",
+    "fflate": "^0.8.2",
+    "pg": "^8.23.1"
+  }
 }

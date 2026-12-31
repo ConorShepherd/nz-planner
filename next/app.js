@@ -13,6 +13,47 @@
   let canSave = true;
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) store = Object.assign(store, s); } catch (e) { canSave = false; }
   if (!store.garmin || !store.garmin.byDate) store.garmin = { byDate: {}, last: 0 };
+  // Things made before syncing existed get ids, so each can be sent on its own
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  if (!store.dev) store.dev = newId();
+  if (!store.meta) store.meta = {};
+  if (!store.seq) store.seq = 0;
+  Object.keys(store.photos).forEach(d => { store.photos[d] = store.photos[d].map(x => typeof x === 'string' ? { id: newId(), src: x } : x); });
+  Object.keys(store.tracks).forEach(d => store.tracks[d].forEach(t => { if (!t.id) t.id = newId(); }));
+  if (!store.metaSeeded) { // first run with syncing: everything already on this phone is waiting to be sent
+    const t0 = Date.now(), mark = k => { store.meta[k] = { t: t0, d: 1 }; };
+    Object.keys(store.done).forEach(d => Object.keys(store.done[d]).forEach(n => mark('done|' + d + '|' + n)));
+    Object.keys(store.notes).forEach(d => mark('note|' + d));
+    if (store.order) mark('order');
+    Object.keys(store.tracks).forEach(d => store.tracks[d].forEach(t => mark('track|' + d + '|' + t.id)));
+    Object.keys(store.photos).forEach(d => store.photos[d].forEach(x => mark('photo|' + d + '|' + x.id)));
+    store.metaSeeded = true;
+  }
+
+  // ── Changes, one entry each, so two phones can be merged ──
+  // Keys: done|date|stop, note|date, order, track|date|id, photo|date|id
+  function valueOf(k) {
+    const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
+    if (kind === 'done') return (store.done[d] && store.done[d][id]) ? true : null;
+    if (kind === 'note') return store.notes[d] || null;
+    if (kind === 'order') return store.order || null;
+    if (kind === 'track') return (store.tracks[d] || []).find(t => t.id === id) || null;
+    if (kind === 'photo') { const x = (store.photos[d] || []).find(t => t.id === id); return x ? x.src : null; }
+    return null;
+  }
+  function applyValue(k, v) {
+    const [kind, d, ...rest] = k.split('|'), id = rest.join('|');
+    if (kind === 'done') { const m = store.done[d] = store.done[d] || {}; if (v) m[id] = true; else delete m[id]; }
+    else if (kind === 'note') { if (v) store.notes[d] = v; else delete store.notes[d]; }
+    else if (kind === 'order') store.order = Array.isArray(v) && v.length === N ? v : null;
+    else if (kind === 'track') { const a = (store.tracks[d] = (store.tracks[d] || []).filter(t => t.id !== id)); if (v) a.push(v); }
+    else if (kind === 'photo') { const a = (store.photos[d] = (store.photos[d] || []).filter(t => t.id !== id)); if (v) a.push({ id, src: v }); }
+  }
+  let syncTimer = null;
+  function touch(k) {
+    store.meta[k] = { t: Date.now(), d: 1 };
+    clearTimeout(syncTimer); syncTimer = setTimeout(() => syncState(), 1500);
+  }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(store)); canSave = true; return true; } catch (e) { canSave = false; return false; }
   }
@@ -87,7 +128,7 @@
     const act = next && d.acts.find(a => a.name === next.name);
     const head = isToday ? 'Today' : shown === todayIdx + 1 && inTrip ? 'Tomorrow' : dlabel(d.date);
     let h = `<div class="row spread wrap"><span class="small">${esc(dlabel(d.date))} · Day ${shown + 1} of ${N}</span>
-      <span class="pill">Copy of your trip · ${esc(dlabel(TRIP.copied.slice(0, 10)))}</span></div>
+      <span class="pill" id="spill" style="white-space:normal">${esc(pillText())}</span></div>
       <div class="row spread daynav"><h1>${esc(head)}</h1><div class="row">
       <button id="prev" aria-label="Previous day" ${shown ? '' : 'disabled'}>‹</button>
       <button id="next" aria-label="Next day" ${shown < N - 1 ? '' : 'disabled'}>›</button></div></div>`;
@@ -300,9 +341,11 @@
   const SYNC_URL = 'https://trip-companion-sync-k7q2.onrender.com';
   let gstate = { busy: false, msg: '' };
   const canSync = () => !!window.TRIP_SYNC_TOKEN;
-  function api(path, ms) {
+  function api(path, ms, body) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms || 90000);
-    return fetch(SYNC_URL + path, { headers: { Authorization: 'Bearer ' + window.TRIP_SYNC_TOKEN }, signal: ctl.signal })
+    const opt = { headers: { Authorization: 'Bearer ' + window.TRIP_SYNC_TOKEN }, signal: ctl.signal };
+    if (body) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    return fetch(SYNC_URL + path, opt)
       .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) { const e = new Error(j.message || 'The server answered ' + r.status + '.'); e.code = j.error; throw e; } return j; }))
       .finally(() => clearTimeout(timer));
   }
@@ -344,9 +387,52 @@
     }
   }
 
+  // ── Saving between phones ────────────────────────────
+  // Every change is kept on this phone first, then sent when there is signal.
+  let sbusy = false, sstate = { ok: false, at: 0, why: '' };
+  function pillText() {
+    if (!canSync()) return 'Copy of your trip · ' + dlabel(TRIP.copied.slice(0, 10));
+    const waiting = Object.keys(store.meta).filter(k => store.meta[k].d).length;
+    if (sbusy) return 'Syncing…';
+    if (sstate.why === 'no_db') return 'Saved on this phone · sharing not switched on yet';
+    if (waiting) return 'Saved on this phone · ' + waiting + ' to send when there is signal';
+    if (sstate.ok) return 'Saved · both phones match as of ' + new Date(sstate.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return 'Saved on this phone';
+  }
+  function paintPill() { const el = document.getElementById('spill'); if (el) el.textContent = pillText(); }
+  async function syncState() {
+    if (!canSync() || sbusy) return;
+    sbusy = true; paintPill();
+    let changed = false;
+    try {
+      const dirty = Object.keys(store.meta).filter(k => store.meta[k].d);
+      const small = dirty.filter(k => !k.startsWith('photo|'));
+      const batches = [small].concat(dirty.filter(k => k.startsWith('photo|')).map(k => [k])); // photos go one at a time
+      for (const keys of batches) {
+        const sentAt = {}; keys.forEach(k => { sentAt[k] = store.meta[k].t; });
+        let changes = keys.map(k => ({ k, v: valueOf(k), t: store.meta[k].t, by: store.dev })), more = true;
+        while (more) {
+          const j = await api('/state', 60000, { since: store.seq, changes });
+          changes = [];
+          (j.entries || []).forEach(e => {
+            const m = store.meta[e.k];
+            if (!m || e.t > m.t) { applyValue(e.k, e.v); store.meta[e.k] = { t: e.t, d: 0 }; changed = true; }
+          });
+          store.seq = j.seq; more = !!j.more;
+        }
+        keys.forEach(k => { if (store.meta[k] && store.meta[k].t === sentAt[k]) store.meta[k].d = 0; });
+        save();
+      }
+      sstate = { ok: true, at: Date.now(), why: '' };
+    } catch (e) { sstate = { ok: false, at: sstate.at, why: e.code || 'offline' }; }
+    sbusy = false; save();
+    const typing = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+    if (changed && !typing && !draft) render(true); else paintPill();
+  }
+
   let jmsg = {};
   function renderJournal() {
-    let h = `<h1>Journal</h1><p class="small">What really happened, newest first. Notes, photos and GPX files are kept on this phone only for now.</p>`;
+    let h = `<h1>Journal</h1><p class="small">What really happened, newest first.${canSync() ? ' Notes, photos and tracks are shared with the other phone.' : ' Notes, photos and tracks are kept on this phone only.'}</p>`;
     if (canSync()) h += `<div class="card" id="gbox">${gBox()}</div>`;
     const last = Math.min(todayIdx, N - 1);
     for (let s = last; s >= 0; s--) {
@@ -356,8 +442,8 @@
         ${d.stops.length ? `<span class="pill plain">${nd} of ${d.stops.length} ticked</span>` : ''}</div>
         <div class="small">Planned: ${[d.km ? km(d.km) : '', d.gain ? d.gain + ' m climb' : '', d.drive ? hm(d.drive) + ' driving' : ''].filter(Boolean).join(' · ') || 'nothing measured'}</div>`;
       gw.forEach(t => { h += trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`); });
-      tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${k}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
-      if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${p}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${k}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
+      tr.forEach((t, k) => { h += trackCard(t, d, `<button class="btn-small" data-deltrack="${d.date}|${t.id}" aria-label="Remove track ${esc(t.name)}">Remove</button>`); });
+      if (ph.length) h += `<div class="photos">${ph.map((p, k) => `<figure><img src="${p.src}" alt="Photo ${k + 1} from ${esc(dlabel(d.date))}"><button data-delphoto="${d.date}|${p.id}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('')}</div>`;
       h += `<label class="small" for="n${s}">Note</label><textarea id="n${s}" data-note="${d.date}" placeholder="A line about the day">${esc(store.notes[d.date] || '')}</textarea>
         <div class="row wrap"><span class="btn btn-small filebtn">Add GPX track<input type="file" id="g${s}" accept=".gpx,application/gpx+xml,text/xml" data-gpx="${d.date}" aria-label="Add a GPX track for ${esc(dlabel(d.date))}"></span>
         <span class="btn btn-small filebtn">Add photos<input type="file" id="p${s}" accept="image/*" multiple data-photo="${d.date}" aria-label="Add photos for ${esc(dlabel(d.date))}"></span></div>
@@ -427,26 +513,26 @@
     if (b.id === 'prev') { shown--; render(false); }
     else if (b.id === 'next') { shown++; render(false); }
     else if (b.id === 'back') { shown = todayIdx; render(false); }
-    else if (b.id === 'undo') { delete store.done[day(shown).date]; save(); render(true); }
-    else if (ds.done != null) { const dt = day(shown).date, m = store.done[dt] = store.done[dt] || {}; if (m[ds.done]) delete m[ds.done]; else m[ds.done] = true; save(); render(true); }
+    else if (b.id === 'undo') { const dt = day(shown).date, names = Object.keys(store.done[dt] || {}); delete store.done[dt]; names.forEach(n => touch('done|' + dt + '|' + n)); save(); render(true); }
+    else if (ds.done != null) { const dt = day(shown).date, m = store.done[dt] = store.done[dt] || {}; if (m[ds.done]) delete m[ds.done]; else m[ds.done] = true; touch('done|' + dt + '|' + ds.done); save(); render(true); }
     else if (ds.open != null) { open[ds.open] = !open[ds.open]; render(true); }
     else if (ds.go != null) { shown = +ds.go; draft = null; go('today'); }
     else if (b.id === 'move') { draft = order().slice(); render(false); }
     else if (ds.up != null) { moveDay(+ds.up, -1); render(true); }
     else if (ds.down != null) { moveDay(+ds.down, 1); render(true); }
-    else if (b.id === 'lock') { store.order = draft; draft = null; save(); render(false); }
+    else if (b.id === 'lock') { store.order = draft; draft = null; touch('order'); save(); render(false); }
     else if (b.id === 'discard') { draft = null; render(false); }
-    else if (b.id === 'reset') { store.order = null; save(); render(false); }
+    else if (b.id === 'reset') { store.order = null; touch('order'); save(); render(false); }
     else if (ds.zoom) { zoom = ds.zoom; render(true); }
     else if (ds.pick != null) { picked = +ds.pick; render(true); }
     else if (ds.step) { picked = (picked == null ? todayIdx : picked) + (+ds.step); render(true); }
     else if (b.id === 'gsync') { gstate.msg = ''; syncGarmin(); }
-    else if (ds.deltrack) { const [dt, k] = ds.deltrack.split('|'); store.tracks[dt].splice(+k, 1); save(); render(true); }
-    else if (ds.delphoto) { const [dt, k] = ds.delphoto.split('|'); store.photos[dt].splice(+k, 1); save(); render(true); }
+    else if (ds.deltrack) { const [dt, id] = ds.deltrack.split('|'); store.tracks[dt] = store.tracks[dt].filter(t => t.id !== id); touch('track|' + dt + '|' + id); save(); render(true); }
+    else if (ds.delphoto) { const [dt, id] = ds.delphoto.split('|'); store.photos[dt] = store.photos[dt].filter(t => t.id !== id); touch('photo|' + dt + '|' + id); save(); render(true); }
   });
   view.addEventListener('input', e => {
     const dt = e.target.dataset && e.target.dataset.note;
-    if (dt) { store.notes[dt] = e.target.value; save(); }
+    if (dt) { store.notes[dt] = e.target.value; touch('note|' + dt); save(); }
   });
   view.addEventListener('change', e => {
     const el = e.target, ds = el.dataset || {};
@@ -455,7 +541,7 @@
       r.onload = () => {
         let t = null; try { t = parseGpx(String(r.result), f.name); } catch (err) {}
         if (!t) jmsg[ds.gpx] = 'That file has no track in it. Export the activity from Garmin Connect as GPX and try again.';
-        else { (store.tracks[ds.gpx] = store.tracks[ds.gpx] || []).push(t); jmsg[ds.gpx] = save() ? 'Track added.' : 'Track added, but this phone has no room left to keep it.'; }
+        else { t.id = newId(); (store.tracks[ds.gpx] = store.tracks[ds.gpx] || []).push(t); touch('track|' + ds.gpx + '|' + t.id); jmsg[ds.gpx] = save() ? 'Track added.' : 'Track added, but this phone has no room left to keep it.'; }
         render(true);
       };
       r.readAsText(f);
@@ -464,7 +550,9 @@
       const files = Array.from(el.files).slice(0, 12);
       Promise.all(files.map(f => shrink(f).catch(() => null))).then(urls => {
         const ok = urls.filter(Boolean);
-        store.photos[ds.photo] = (store.photos[ds.photo] || []).concat(ok);
+        const made = ok.map(src => ({ id: newId(), src }));
+        store.photos[ds.photo] = (store.photos[ds.photo] || []).concat(made);
+        made.forEach(x => touch('photo|' + ds.photo + '|' + x.id));
         jmsg[ds.photo] = !ok.length ? 'Those files could not be read as photos.' : save() ? ok.length + (ok.length === 1 ? ' photo added.' : ' photos added.') : 'Photos added, but this phone has no room left to keep them. Remove a few.';
         render(true);
       });
@@ -472,6 +560,12 @@
   });
 
   route();
+  if (canSync()) {
+    syncState();
+    setInterval(() => { if (document.visibilityState === 'visible') syncState(); }, 60000);
+    window.addEventListener('online', () => syncState());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncState(); });
+  }
   } // main
 
   // ── Unlocking ────────────────────────────────────────

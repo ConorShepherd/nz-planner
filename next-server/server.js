@@ -11,6 +11,7 @@
 //   GARMIN_API_KEY   the Personal API key from Garmin Connect
 //   SYNC_TOKEN_HASH  sha256 (hex) of the app's sync token
 //   ALLOW_ORIGIN     the app's address, for the browser's cross-site check
+//   DATABASE_URL     the private database that keeps what both phones change
 //   GARMIN_BASE      optional, for tests
 //   PERSON           optional label for whose activities these are (default "conor")
 
@@ -18,6 +19,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { unzipSync } from 'fflate';
 import { Decoder, Stream } from '@garmin/fitsdk';
+import pg from 'pg';
 
 const PORT = process.env.PORT || 10000;
 const BASE = (process.env.GARMIN_BASE || 'https://personal.connectapi.garmin.com').replace(/\/$/, '');
@@ -129,6 +131,48 @@ async function getTrack(id) {
   return track;
 }
 
+// ── What the phones change: ticks, notes, moved days, tracks, photos ──
+// Each change is one entry with the time it was made. The newest entry for a key wins,
+// so two phones can change different things while offline and nothing is lost.
+let pool = null, ready = null;
+function db() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw problem(503, 'no_db', 'The database has not been connected to the server yet.');
+  if (!pool) {
+    pool = new pg.Pool({ connectionString: url, max: 3, ssl: /sslmode=require|\.render\.com/.test(url) ? { rejectUnauthorized: false } : undefined });
+    ready = pool.query(`create sequence if not exists entries_seq;
+      create table if not exists entries (k text primary key, v jsonb, t bigint not null, by text, seq bigint not null);
+      create index if not exists entries_seq_idx on entries (seq);`);
+    ready.catch(() => { pool = null; });
+  }
+  return ready.then(() => pool);
+}
+async function readBody(req, max) {
+  const parts = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > max) throw problem(413, 'too_big', 'That change is too large to save.'); parts.push(c); }
+  try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch (e) { throw problem(400, 'bad_json', 'The request was not readable.'); }
+}
+async function syncState(body) {
+  const p = await db();
+  const changes = Array.isArray(body.changes) ? body.changes : [];
+  if (changes.length > 500) throw problem(400, 'too_many', 'Too many changes at once.');
+  for (const c of changes) {
+    if (typeof c.k !== 'string' || !c.k || c.k.length > 300 || typeof c.t !== 'number' || !isFinite(c.t)) throw problem(400, 'bad_change', 'A change was not readable.');
+    const t = Math.min(Math.round(c.t), Date.now() + 5 * 60 * 1000); // a phone with a fast clock can't lock a key forever
+    await p.query(`insert into entries (k, v, t, by, seq) values ($1, $2, $3, $4, nextval('entries_seq'))
+      on conflict (k) do update set v = excluded.v, t = excluded.t, by = excluded.by, seq = excluded.seq where entries.t < excluded.t`,
+      [c.k, JSON.stringify(c.v === undefined ? null : c.v), t, String(c.by || '').slice(0, 40)]);
+  }
+  const since = Number(body.since) || 0;
+  const { rows } = await p.query('select k, v, t, by, seq, octet_length(v::text) as size from entries where seq > $1 order by seq limit 400', [since]);
+  const out = []; let bytes = 0, more = rows.length === 400;
+  for (const r of rows) {
+    if (out.length && bytes + Number(r.size) > 1500000) { more = true; break; }
+    bytes += Number(r.size); out.push({ k: r.k, v: r.v, t: Number(r.t), by: r.by, seq: Number(r.seq) });
+  }
+  return { seq: out.length ? out[out.length - 1].seq : since, more, entries: out };
+}
+
 // ── HTTP ──
 function problem(status, code, message) { const e = new Error(message); e.status = status; e.code = code; return e; }
 function allowed(req) {
@@ -148,17 +192,21 @@ const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', Vary: 'Origin' };
-  if (ORIGIN && req.headers.origin === ORIGIN) { head['Access-Control-Allow-Origin'] = ORIGIN; head['Access-Control-Allow-Headers'] = 'Authorization'; head['Access-Control-Max-Age'] = '600'; }
+  if (ORIGIN && req.headers.origin === ORIGIN) { head['Access-Control-Allow-Origin'] = ORIGIN; head['Access-Control-Allow-Headers'] = 'Authorization, Content-Type'; head['Access-Control-Allow-Methods'] = 'GET, POST'; head['Access-Control-Max-Age'] = '600'; }
   const send = (status, body) => { res.writeHead(status, head); res.end(JSON.stringify(body)); };
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204, head); return res.end(); }
-    if (req.method !== 'GET') return send(405, { error: 'method' });
+    if (req.method !== 'GET' && req.method !== 'POST') return send(405, { error: 'method' });
     if (url.pathname === '/' || url.pathname === '/health') return send(200, { ok: true }); // says nothing about whose it is
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (tooManyTries(ip)) return send(429, { error: 'slow_down' });
     if (!allowed(req)) { tries.get(ip).push(Date.now()); return send(401, { error: 'locked' }); }
 
-    if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, person: PERSON });
+    if (req.method === 'POST') {
+      if (url.pathname === '/state') return send(200, await syncState(await readBody(req, 2500000)));
+      return send(404, { error: 'not_found' });
+    }
+    if (url.pathname === '/status') return send(200, { ok: true, garminKey: !!process.env.GARMIN_API_KEY, database: !!process.env.DATABASE_URL, person: PERSON });
     if (url.pathname === '/workouts') {
       const from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (!isDate(from) || !isDate(to)) return send(400, { error: 'dates' });
