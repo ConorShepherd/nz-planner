@@ -5836,12 +5836,34 @@ function checkFirstRun() {
         try { live = isDayDriveLive(i); } catch (e) {}
         var links = []; try { var gr = getDayRoute(i); if (gr) links = gr.links.map(function (l) { return { label: l.label, url: l.url, ferry: !!l.ferry }; }); } catch (e) {}
         return { i: i, date: iso(D.date), fly: D.isFly, acts: getDayActs(D.id).map(actOut), zone: zone, camp: campOut(camp),
-          camps: getDayCampOptions(i).map(campOut), campIdx: getDayCampOptions(i).length ? getEffectiveCampIdx(i) : -1, eve: !!state.driveEve[D.id],
+          camps: getDayCampOptions(i).map(campOut), campIdx: getDayCampOptions(i).length ? getEffectiveCampIdx(i) : -1, eve: !!state.driveEve[D.id], paddle: getDayPaddleHrs(i) || 0,
           drive: +getTotalDriveHrs(i).toFixed(2), ferry: getFerryHrs(i) || 0, total: +getTotalHrs(i).toFixed(2), gain: getDayGain(i), km: +getDayFootKm(i).toFixed(1), level: getDayLevel(i),
           hol: hol ? (hol.name || hol) : null, warns: warns, live: live, links: links, note: i === 0 ? (tripConfig.arrivalNote || '') : D.isFly ? (tripConfig.camperNote || '') : '',
           from: r && r.from ? { name: r.from.name || r.from.zone || '', c: r.from.c } : null,
           stops: r ? r.stops.map(function (s) { return { name: s.name, c: s.c }; }) : [] };
       });
+    },
+    // Move days, with the planner's own rules: multi-day walks move as one block, booked days are locked unless unlocked
+    draft: {
+      start: function () { if (!draft) { draft = { live: draftParts(state), order: cleanOrder(tripConfig.numDays - 1), pins: {}, startDate: tripConfig.startDate }; readLiveDays(); showDraft(); renderAll(); } },
+      on: function () { return !!draft; },
+      units: function () { return draftUnits().map(function (u) { var keys = u.pinned ? [] : Array.from(draftMoves(u).keys());
+        return { start: u.start, len: u.len, days: u.days.slice(), pinned: !!u.pinned, booked: !!u.booked, past: !!u.past, up: keys.some(function (s) { return s < u.start; }), down: keys.some(function (s) { return s > u.start; }) }; }); },
+      move: function (start, dir) { var u = draftUnits().find(function (x) { return x.start === start; }); if (!u || u.pinned) return; var moves = draftMoves(u);
+        var to = Array.from(moves.keys()).filter(function (s) { return (s - u.start) * dir > 0; }).sort(function (a, b) { return (a - b) * dir; })[0];
+        if (to !== undefined) { draft.order = moves.get(to); showDraft(); renderAll(); } },
+      pin: function (start) { var u = draftUnits().find(function (x) { return x.start === start; }); if (!u) return; u.days.forEach(function (d) { draft.pins[d] = !u.pinned; }); showDraft(); renderAll(); },
+      order: function () { return draft.order.slice(); },
+      result: function () { return draftDays(); },
+      end: function () { if (draft) { endDraft(); renderAll(); } }
+    },
+    overview: function () {
+      var drive = 0, hard = 0, f = { maxRun: 0, totalHard: 0 }, isl = { N: 0, S: 0, X: 0 }, book = [];
+      for (var i = 0; i < tripConfig.numDays; i++) { if (!getDayActs('day-' + i).length) continue; drive += getTotalDriveHrs(i); if (isHardDay(i)) hard++; }
+      try { f = getTripFatigue(); } catch (e) {}
+      try { isl = getIslandSplit(); } catch (e) {}
+      try { book = getBookingItems().map(function (x) { return { key: x.key, name: x.act ? x.act.name : '', day: x.dayIdx, missing: !!x.missing, booked: !!state.booked[x.key], note: x.act ? (x.act.bookNote || '') : '', link: x.act ? (x.act.link || '') : '' }; }); } catch (e) {}
+      return { drive: drive, hard: hard, maxRun: f.maxRun || 0, totalHard: f.totalHard || 0, N: isl.N, S: isl.S, X: isl.X, book: book };
     },
     places: function () { return ACTIVITIES.concat(state.customActivities).map(actOut); },
     zones: function () { var isl = {}; ZONE_ORDER.forEach(function (z) { isl[z] = islandOf(z); }); return { order: ZONE_ORDER.filter(function (z) { return BASE_COORDS[z]; }), isl: isl }; }
