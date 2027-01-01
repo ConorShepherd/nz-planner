@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import { unzipSync } from 'fflate';
 import { Decoder, Stream } from '@garmin/fitsdk';
 import pg from 'pg';
+import { makeMcp } from './mcp/index.js';
 
 const PORT = process.env.PORT || 10000;
 const BASE = (process.env.GARMIN_BASE || 'https://personal.connectapi.garmin.com').replace(/\/$/, '');
@@ -203,7 +204,10 @@ const SCHEMA = `create sequence if not exists entries_seq;
   create index if not exists entries_seq_idx on entries (seq);
   create table if not exists trips (id text primary key, hash text not null, made bigint not null);
   create table if not exists tentries (trip text not null, k text not null, v jsonb, t bigint not null, by text, seq bigint not null, primary key (trip, k));
-  create index if not exists tentries_seq_idx on tentries (trip, seq);`;
+  create index if not exists tentries_seq_idx on tentries (trip, seq);
+  create table if not exists mcp_grants (id text primary key, trip text not null, client text, may text not null, made bigint not null, n int not null, off boolean not null default false);
+  create table if not exists mcp_changes (id bigserial primary key, trip text not null, grant_id text not null, at bigint not null, client text, summary text, undo jsonb not null, undone boolean not null default false);
+  create index if not exists mcp_changes_trip_idx on mcp_changes (trip, id);`;
 // The lasting database is NEON_DATABASE_URL when it is set; otherwise the first one (DATABASE_URL).
 // The first time the lasting one is used and found empty, everything is copied across from the first,
 // keeping each entry's number, so phones carry on exactly where they were. The first is only read.
@@ -237,6 +241,8 @@ async function copyAcross(to, fromUrl) {
       if (tr.rows.length) console.log('database: copied', tr.rows.length, 'app-made trips with', tcopied, 'entries');
       const kv = await from.query(`select name, v from kv`).catch(() => ({ rows: [] }));
       for (const r of kv.rows) await c.query('insert into kv (name, v) values ($1, $2) on conflict (name) do nothing', [r.name, JSON.stringify(r.v)]);
+      const gr = await from.query('select id, trip, client, may, made, n, off from mcp_grants').catch(() => ({ rows: [] })); // connected assistants stay connected
+      for (const r of gr.rows) await c.query('insert into mcp_grants (id, trip, client, may, made, n, off) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing', [r.id, r.trip, r.client, r.may, r.made, r.n, r.off]);
       const top = Math.max(last, Number((await from.query(`select last_value from entries_seq`)).rows[0].last_value));
       await c.query(`select setval('entries_seq', $1)`, [Math.max(top, 1)]);
       await c.query('commit');
@@ -259,9 +265,14 @@ async function readBody(req, max) {
   for await (const c of req) { size += c.length; if (size > max) throw problem(413, 'too_big', 'That change is too large to save.'); parts.push(c); }
   try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch (e) { throw problem(400, 'bad_json', 'The request was not readable.'); }
 }
+// Writes take turns, so a number given out by entries_seq is always saved before a phone is told of a higher one.
+// Otherwise a phone could skip past a change that was still being saved.
+let writing = Promise.resolve();
+function turn(f) { const r = writing.then(f); writing = r.catch(() => {}); return r; }
+const syncState = (body, trip) => turn(() => syncNow(body, trip));
 // trip: undefined for the first trip (table entries, untouched by anything else), or the id of a trip started
 // in the app, whose entries live in their own table and can never be read or written through another trip.
-async function syncState(body, trip) {
+async function syncNow(body, trip) {
   const p = await db();
   const changes = Array.isArray(body.changes) ? body.changes : [];
   if (changes.length > 500) throw problem(400, 'too_many', 'Too many changes at once.');
@@ -334,6 +345,7 @@ function tooManyTries(ip) {
   const now = Date.now(), t = (tries.get(ip) || []).filter(x => now - x < 10 * 60 * 1000);
   tries.set(ip, t); return t.length >= 20;
 }
+const mcp = makeMcp({ db: async () => db(), turn, garmin: (from, to) => listWorkouts(from, to) }); // Claude and other assistants: see mcp/
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 export const server = http.createServer(async (req, res) => {
@@ -345,6 +357,7 @@ export const server = http.createServer(async (req, res) => {
     res.writeHead(status, head); res.end(JSON.stringify(body));
   };
   try {
+    if (/^\/(mcp$|oauth\/|\.well-known\/)/.test(url.pathname) && await mcp(req, res, url, String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0]).trim())) return;
     if (req.method === 'OPTIONS') { res.writeHead(204, head); return res.end(); }
     if (req.method !== 'GET' && req.method !== 'POST') return send(405, { error: 'method' });
     if (url.pathname === '/' || url.pathname === '/health') return send(200, { ok: true }); // says nothing about whose it is
