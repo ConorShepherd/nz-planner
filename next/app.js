@@ -855,11 +855,19 @@
       if (names.length) h += `<p class="small">On this trip: ${esc(names.join(', '))}.</p>`;
       h += `<p class="small">To bring someone in, send them the link or tell them the phrase. Anyone with it can see and change this trip.</p>
         <p><b style="user-select:all">${esc(phrase)}</b></p><button id="tinvite" data-phrase="${esc(phrase)}" class="btn-small">Share the invite link</button><p class="small" role="status" id="tmsg"></p>`;
+      if (canSync()) h += `<button id="tclaude" class="btn-small" aria-expanded="${claudeOpen}">Plan with Claude</button>${claudeOpen ? claudeHtml() : ''}`;
     }
     T.list().filter(t => t.id !== OWN).forEach(t => { h += `<button class="btn-small" data-topen="${esc(t.id)}">Switch to ${esc(t.name)}</button>`; });
     if (OWN && T.hasHome()) h += `<button class="btn-small" data-topen="">Back to your own trip</button>`;
     return h + `<button id="tmenu" class="btn-small">Start or join another trip</button></div>`;
   }
+  let claudeOpen = false;
+  const claudeHtml = () => `<div style="margin-top:10px"><p>Chat with Claude about this trip and have it change the plan for you. Each person connects their own Claude, once.</p>
+    <ol class="small" style="padding-left:1.3em;margin:8px 0"><li>Copy this address:<br><b style="user-select:all;word-break:break-all">${esc(window.TRIPS.mcp)}</b><br><button id="tmcp" class="btn-small">Copy the address</button> <span role="status" id="cmsg"></span></li>
+    <li>In a browser, open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Claude's connectors page</a>. Tap Add, then Add custom connector, and paste the address.</li>
+    <li>Connect it, and type this trip's phrase when the page asks. You can choose whether it may change the trip or only read it.</li>
+    <li>In a chat, turn on the connector and ask, for example, “What's on tomorrow?” or “Move Saturday to Sunday”.</li></ol>
+    <p class="small">Changes show on everyone's phone at the next sync. Claude books nothing. If it can't connect, the server may be asleep: wait a minute and try again.</p></div>`;
   function nightLine(d) { // in Move days: the night of this day, and what it was if the move changed it
     const now = d.camp ? d.camp.name : '', was = nightWas[d.src];
     if (!now && !was) return '';
@@ -1256,6 +1264,8 @@
     else if (ds.topen != null) window.TRIPS.open(ds.topen);
     else if (b.id === 'tmenu') window.TRIPS.menu();
     else if (b.id === 'tshare') { shareOpen = !shareOpen; render(true); if (shareOpen) view.scrollTop = 0; }
+    else if (b.id === 'tclaude') { claudeOpen = !claudeOpen; render(true); const el = document.getElementById('tclaude'); if (el) el.focus(); }
+    else if (b.id === 'tmcp') { const m = document.getElementById('cmsg'); (navigator.clipboard ? navigator.clipboard.writeText(window.TRIPS.mcp) : Promise.reject()).then(() => { m.textContent = 'Copied.'; }, () => { m.textContent = 'Press and hold the address to copy it.'; }); }
     else if (b.id === 'tinvite') { const url = window.TRIPS.link(b.dataset.phrase || TRIP.phrase), msg = document.getElementById('tmsg');
       if (navigator.share) navigator.share({ title: TRIP.name, text: 'Join our trip in Trip companion', url }).catch(() => {});
       else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => { msg.textContent = 'Link copied.'; }, () => { msg.textContent = url; }); else msg.textContent = url; }
@@ -1371,7 +1381,7 @@
   const tripList = () => { try { return JSON.parse(ls.get(TRIPS_KEY) || '[]'); } catch (e) { return []; } };
   const linkFor = phrase => location.origin + location.pathname + '#join=' + tidy(phrase).replace(/ /g, '-');
   window.TRIPS = {
-    list: tripList, hasHome: () => !!ls.get(PASS_KEY), link: linkFor,
+    mcp: SYNC + '/mcp', list: tripList, hasHome: () => !!ls.get(PASS_KEY), link: linkFor,
     open: id => { if (id) ls.set(CUR_KEY, id); else ls.del(CUR_KEY); location.hash = ''; location.reload(); },
     menu: () => { ls.set(CUR_KEY, 'menu'); location.hash = ''; location.reload(); }
   };
