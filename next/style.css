@@ -138,3 +138,10 @@ h3.zone { margin: 14px 0 4px; font-size: 16px; }
 .route summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); font-weight: 600; cursor: pointer; }
 :root[data-theme="dark"] .route summary { color: var(--ink); }
 .legend i.rte { background: none; border-top: 2px dashed #7A3FC4; height: 0; }
+.times { width: 100%; border-collapse: collapse; font-size: 14px; }
+.times th, .times td { text-align: left; vertical-align: top; padding: 7px 6px; border-top: 1px solid var(--line); font-weight: 400; }
+.times thead th { border-top: 0; font-size: 12px; color: var(--muted); }
+.times tr.on th, .times tr.on > td { font-weight: 600; background: var(--accent-soft); }
+.tw summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); }
+:root[data-theme="dark"] .tw summary { color: var(--ink); }
+.tw input { font: inherit; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--ground); color: var(--ink); }

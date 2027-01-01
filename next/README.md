@@ -7,3 +7,5 @@ It is not linked from the live planner and does not read or write the live plan.
 - Everything a person changes here (ticks, moved days, notes, GPX tracks, photos) is kept in that browser only.
 - `sw.js` keeps the files on the phone so the app opens with no signal.
 - No build step: serve this folder from any static host.
+
+`times.js` holds DOC's walking times and works out a walk's time three ways (DOC, Naismith, predicted from the recorded walks on the phone). Recorded walks are never stored in the repository.

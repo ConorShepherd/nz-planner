@@ -229,6 +229,89 @@
     d.otherHrs = Math.max(0, (d.total || 0) - (d.drive || 0) - d.footHrs - d.rideHrs - (d.paddle || 0));
     return d;
   }
+  // ── How long the walks take: DOC, Naismith, or predicted from the recorded ones ──
+  // times.js does the sums. The chosen time replaces the planner's hours for each walk, and the day's total,
+  // its size and the warnings about long days are worked out again from it with the planner's own limits.
+  const W = window.WALK, TMODES = [['doc', 'DOC'], ['nai', 'Naismith'], ['pred', 'Predicted']];
+  let pace = null;
+  const recOn = date => store.garmin.byDate[date] || [];
+  const paceDays = () => (DER || []).filter(d => d.date <= todayIso).map(d => ({ acts: d.acts, rec: recOn(d.date) }));
+  const tmode = () => { const m = store.tmode || 'pred'; return m === 'pred' && !pace ? 'nai' : m; };
+  function setTime(a) { // a.t holds the three times; a.hrs becomes the chosen one
+    if (a.planHrs == null) a.planHrs = a.hrs;
+    a.t = W.isWalk(a) ? W.times(a, pace) : null;
+    if (!a.t) return;
+    const m = tmode();
+    a.hrs = m === 'pred' ? a.t.pred.v : m === 'doc' && a.t.doc ? a.t.doc.mid : a.t.nai;
+  }
+  const LIMITS = [{ hrs: 10, gain: 800, km: 20, paddle: 4 }, { hrs: 13, gain: 1400, km: 30, paddle: 7 }]; // as DAY_LIMITS in the planner
+  function applyTimes() {
+    pace = W.learn(paceDays());
+    DER.forEach(d => {
+      const was = d.acts.reduce((t, a) => t + (a.hrs || 0), 0); d.acts.forEach(setTime);
+      if (!d.acts.some(a => a.t)) return;
+      d.total = Math.max(0, d.total - was + d.acts.reduce((t, a) => t + (a.hrs || 0), 0));
+      const over = l => d.total > l.hrs || d.gain > l.gain || d.km > l.km || d.paddle > l.paddle;
+      d.level = over(LIMITS[1]) ? 2 : over(LIMITS[0]) ? 1 : 0;
+      d.warns = d.warns.filter(w => !/^(Day very overloaded|Long day|Very big day):/.test(w.msg));
+      if (d.total > 13) d.warns.push({ type: 'warn', msg: `Day very overloaded: ~${d.total.toFixed(1)}h total (drive + activity)` });
+      else if (d.total > 10) d.warns.push({ type: 'warn', msg: `Long day: ~${d.total.toFixed(1)}h total committed` });
+      if (d.total <= 13 && d.level === 2) d.warns.push({ type: 'info', msg: 'Very big day: ' + [d.km > 30 ? d.km + ' km on foot' : '', d.gain > 1400 ? d.gain.toLocaleString('en-NZ') + ' m of climb' : '', d.paddle > 7 ? d.paddle + ' h of paddling' : ''].filter(Boolean).join(' and ') });
+    });
+    DER.forEach((d, i) => { // big days in a row, counted again because a day's size may have changed
+      const at = d.warns.findIndex(w => /hard days? in a row/.test(w.msg)); if (at >= 0) d.warns.splice(at, 1);
+      if (!d.acts.length) return;
+      const run = [i - 2, i - 1, i].filter(k => k >= 0 && DER[k].level > 0).length;
+      if (run >= 3) d.warns.push({ type: 'warn', msg: '3+ hard days in a row' }); else if (run === 2 && d.level > 0) d.warns.push({ type: 'info', msg: '2nd hard day in a row' });
+    });
+  }
+  const nb = s => s.replace(/ /g, '\u00a0'), span = p => nb(hm(p.lo)) + ' to ' + nb(hm(p.hi)); // a time never breaks across two lines
+  const docTxt = x => (x.lo === x.hi ? hm(x.lo) : hm(x.lo) + ' to ' + hm(x.hi));
+  function timeTxt(a) { // a stop's hours as one piece of text, saying which time it is
+    if (!a.hrs) return '';
+    if (!a.t) return hm(a.hrs);
+    const m = tmode();
+    if (m === 'pred') return hm(a.hrs) + ' predicted (' + span(a.t.pred) + ')' + (a.t.pred.beyond.length ? ' ⚠' : '');
+    if (m === 'doc' && a.t.doc) return docTxt(a.t.doc) + ' by ' + a.t.doc.by;
+    return hm(a.hrs) + ' by Naismith';
+  }
+  function timesSwitch() {
+    if (!DER) return '';
+    const m = tmode();
+    const why = m === 'pred' ? `From ${pace.n} recorded walks: ${pace.k.toFixed(2)} times Naismith${pace.docK ? `, and ${Math.round(pace.docK * 100)}% of DOC's time on ${pace.docN} of them` : ''}. Includes stops.`
+      : m === 'doc' ? 'DOC’s published times, the middle where it gives a range. Walks without one use Naismith.'
+      : 'Naismith’s rule: 5 km an hour, plus an hour for every 600 m of climb. No stops.';
+    const no = !pace ? (OWN ? ' Predicted needs recorded walks from a Garmin.' : ' Predicted needs at least 3 recorded walks on this phone: sync Garmin in the Journal.') : '';
+    return `<div><div class="row wrap" style="gap:6px" role="group" aria-label="Walking times"><span class="small">Walking times</span>${TMODES.map(o => `<button class="chip" data-tmode="${o[0]}" aria-pressed="${m === o[0]}" ${o[0] === 'pred' && !pace ? 'disabled' : ''}>${o[1]}</button>`).join('')}</div>
+      <p class="small" style="margin-top:4px">${esc(why + no)}</p></div>`;
+  }
+  const startAt = {}, tOpen = {};
+  function clock(start, h) { const [a, b] = start.split(':').map(Number), m = a * 60 + b + Math.round(h * 60), q = m % 1440, hh = Math.floor(q / 60); return (hh % 12 || 12) + ':' + String(q % 60).padStart(2, '0') + (hh < 12 ? '\u00a0AM' : '\u00a0PM') + (m >= 1440 ? ' next day' : ''); }
+  function timesRows(a) {
+    const s = startAt[a.id] || '08:00', t = a.t, m = tmode(), rows = [];
+    rows.push(['pred', 'Predicted', t.pred ? hm(t.pred.v) + `<br><span class="small">${span(t.pred)}</span>` : 'Needs 3 recorded walks', t.pred ? clock(s, t.pred.v) + `<br><span class="small">${clock(s, t.pred.lo)} to ${clock(s, t.pred.hi)}</span>` : '']);
+    rows.push(['nai', 'Naismith<br><span class="small">no stops</span>', hm(t.nai), clock(s, t.nai)]);
+    rows.push(['doc', esc(t.doc ? t.doc.by : 'DOC') + (t.doc && t.doc.sum ? '<br><span class="small">added up from its sections</span>' : ''), t.doc ? docTxt(t.doc) : 'No time found', t.doc ? (t.doc.lo === t.doc.hi ? clock(s, t.doc.hi) : clock(s, t.doc.lo) + ' to ' + clock(s, t.doc.hi)) : '']);
+    return rows.map(r => `<tr${r[0] === m ? ' class="on"' : ''}><th scope="row">${r[1]}</th><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+  }
+  function timesHtml(a) {
+    if (!a.t || !DER) return '';
+    const p = a.t.pred, notes = [];
+    if (p && p.move) notes.push(`Predicted is about ${hm(p.move)} walking and ${hm(p.v - p.move)} of stops.`);
+    if (p && p.beyond.length) notes.push(`⚠ ${({ longer: 'Longer', steeper: 'Steeper', 'more climbing': 'More climbing' })[p.beyond[0]]}${p.beyond.length > 1 ? ', with ' + (p.beyond.slice(1).join(' and ').replace('steeper', 'steeper climbing')) + ',' : ''} than any walk you have recorded, so this is less certain.`);
+    if (p && !p.usesDoc) notes.push('No DOC time to check it against, so it comes from your pace alone.');
+    return `<details class="tw" data-tw="${esc(a.id)}" ${tOpen[a.id] ? 'open' : ''}><summary>Compare times and finish</summary>
+      <label class="small row" style="margin:6px 0">Set off at <input type="time" data-tstart="${esc(a.id)}" value="${startAt[a.id] || '08:00'}"></label>
+      <table class="times"><thead><tr><th scope="col">Time from</th><th scope="col">Takes</th><th scope="col">Finish</th></tr></thead><tbody>${timesRows(a)}</tbody></table>
+      ${notes.map(n => `<p class="small">${esc(n)}</p>`).join('')}</details>`;
+  }
+  function tookHtml(w, d) { // a recorded walk beside what was forecast, worked out without that walk
+    if (!DER) return '';
+    const m = W.match(d.acts, recOn(d.date)), id = Object.keys(m).find(k => m[k].id === w.id); if (!id) return '';
+    const a = d.acts.find(x => x.id === id), t = W.times(a, W.learn(paceDays(), w.id));
+    const bits = [t.pred ? `predicted ${hm(t.pred.v)} (${span(t.pred)})` : '', `Naismith ${hm(t.nai)}`, t.doc ? `${t.doc.by} ${docTxt(t.doc)}` : ''].filter(Boolean);
+    return `<div class="small" style="margin-top:6px">Took <b>${hm(w.secs / 3600)}</b> against ${esc(bits.join(', '))}.${t.pred ? ' The prediction leaves this walk out.' : ''}</div>`;
+  }
   // One row per way of moving, each with its own distance, climb and time, so nothing is added across them.
   // A mode with nothing in it is left out. Used for a single day and for a stretch of days alike.
   function modesHtml(ds, opt) {
@@ -269,8 +352,8 @@
   function readEngine() {
     try {
       if (ENG.setDone) ENG.setDone(inTrip ? todayIdx : -1, Object.keys(store.done[todayIso] || {}));
-      DER = ENG.days(); DER.forEach(splitEffort);
-      ACT = {}; ENG.places().forEach(a => { ACT[a.id] = a; });
+      DER = ENG.days(); applyTimes(); DER.forEach(splitEffort);
+      ACT = {}; ENG.places().forEach(a => { ACT[a.id] = a; setTime(a); });
     } catch (e) { DER = null; }
   }
   let planTimer = null;
@@ -395,7 +478,7 @@
     if (s.length) return (end ? s[s.length - 1] : s[0]).c;
     return (d.from && d.from.c) || ((nightOf(d.slot - 1) || {}).c) || null;
   }
-  const actLine = a => [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ');
+  const actLine = a => [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ');
   // The planner's own search: every place, by region, with its filters, tags and notes
   let efilter = 'all', eisland = 'all', esort = 'near', efOpen = false;
   const FILTERS = [['all', 'All'], ['hike', 'Hike'], ['climb', 'Climb'], ['paddle', 'Paddle'], ['run', 'Run'], ['bike', 'Bike'], ['wildlife', 'Wildlife'], ['easy', 'Easy days'], ['book', 'Book ahead'], ['lotr', 'LOTR']];
@@ -408,7 +491,7 @@
   function plannedOn() { const m = {}; for (let i = 0; i < N; i++) day(i).acts.forEach(a => { (m[a.id] = m[a.id] || []).push(i); }); return m; }
   function actRow(a, far, on, here) {
     const tags = (a.types || []).concat(a.hard ? ['hard'] : [], a.book ? ['book'] : [], a.lotr ? ['LOTR'] : [], a.md ? ['day ' + a.md[0] + ' of ' + a.md[1]] : [], a.custom ? ['mine'] : []);
-    const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? '~' + hm(a.hrs) : '', a.local ? 'plus ' + hm(a.local) + ' of driving to get there' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
+    const stats = [a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.local ? 'plus ' + hm(a.local) + ' of driving to get there' : '', far < 9999 ? Math.round(far) + ' km away' : ''].filter(Boolean).join(' · ');
     const where = on && on.length ? on.map(i => dlabel(TRIP.days[i].date)).join(', ') : '';
     const more = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : '',
       `<label class="small" for="un-${esc(a.id)}">Your own note</label><textarea id="un-${esc(a.id)}" data-unote="${esc(a.id)}" rows="2" placeholder="Add your own notes…">${esc(a.my || '')}</textarea>`,
@@ -581,7 +664,7 @@
       if (act && (act.dist || act.gain || act.hrs) && realActs(d).length > 1) h += `<div class="stats">
         ${act.dist ? `<div><div class="num">${km(act.dist)}</div><div class="lab">distance</div></div>` : ''}
         ${act.gain ? `<div><div class="num">${act.gain} m</div><div class="lab">climb</div></div>` : ''}
-        ${act.hrs ? `<div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}</div></div>` : ''}</div>`;
+        ${act.hrs ? `<div><div class="num">${hm(act.hrs)}</div><div class="lab">${how(act)}${act.t && tmode() === 'pred' ? '<br>' + span(act.t.pred) : ''}</div></div>` : ''}</div>`;
       const boats = d.ferry && act && /ferry/i.test(act.name) ? (d.links || []).filter(l => l.ferry) : [];
       if (boats.length) h += `<p class="small" style="color:inherit;opacity:.85">About ${hm(d.ferry)} on the ferry. Drive to the terminal of the one you are booked on.</p>`;
       else if (!next.drive) h += `<p class="small" style="color:inherit;opacity:.85">No drive needed: this starts from where the van already is.</p>`;
@@ -592,7 +675,7 @@
     { const gw = (store.garmin.byDate[d.date] || []).slice().sort((a, b) => String(a.start || a.startUtc || '').localeCompare(String(b.start || b.startUtc || ''))), tr = store.tracks[d.date] || [];
       if (gw.length || tr.length) h += `<div class="card"><h2>Recorded</h2>` + gw.map(t => trackCard(t, d, `<span class="pill">Garmin · ${esc(String(t.type).replace(/_/g, ' '))}</span>`)).join('') + tr.map(t => trackCard(t, d, '')).join('') + `</div>`; }
     h += `<div class="card"><div class="row spread"><h2>${past ? 'The day as planned' : 'The whole day'}</h2><span class="pill l${d.level}">${lvl(d)}</span></div>
-      ${stops.length ? modesHtml([d]) : ''}`;
+      ${stops.length ? (d.acts.some(a => a.t) ? timesSwitch() : '') + modesHtml([d]) : ''}`;
     if (d.note) h += `<p><b>${esc(d.note)}</b></p>`;
     if (d.warns.length && !past) h += `<ul class="warns">` + d.warns.map(w => `<li class="${w.type === 'warn' ? 'w' : 'i'}">${esc(warnText(w.msg))}</li>`).join('') + `</ul>`;
     if (!DER && d.moved) h += `<p class="small">This day was moved, so its driving time is from its old place in the plan.</p>`;
@@ -602,9 +685,9 @@
         const a = d.acts.find(x => x.name === s.name), on = !!done[s.name];
         let inner = `<div class="${on ? 'done-name' : ''}"><b>${esc(s.name)}</b></div>`;
         if (a) {
-          inner += `<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>`;
+          inner += `<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>`;
           if (a.my) inner += `<div class="mine">${linkify(a.my)}</div>`;
-          inner += routeHtml(a);
+          inner += timesHtml(a) + routeHtml(a);
           if (a.notes) inner += `<details><summary>About this stop</summary><p>${esc(a.notes)}${a.notes.length >= 400 ? '…' : ''}</p></details>`;
         } else inner += `<div class="small">${d.fly ? 'Where the trip ends' : 'Where you sleep'}</div>`;
         return `<li><button class="tick" aria-pressed="${on}" aria-label="${on ? 'Untick' : 'Tick off'} ${esc(s.name)}" data-done="${esc(s.name)}">${on ? '✓' : ''}</button><div class="grow" style="display:flex;flex-direction:column;gap:6px">${inner}</div></li>`;
@@ -811,12 +894,12 @@
       view.innerHTML = h; return;
     }
     if (shareOpen) h += tripsHtml();
-    if (canEdit()) h += overviewHtml();
+    if (canEdit()) h += overviewHtml() + timesSwitch();
     for (let s = 0; s < N; s++) {
       const { d, isT, top } = planRow(s), past = s < todayIdx;
       h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${lvl(d)}</span></button>`;
       if (open[s]) {
-        h += `<div class="body">` + d.acts.map(a => `<div><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', a.hrs ? hm(a.hrs) : '', a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>`).join('') +
+        h += `<div class="body">` + d.acts.map(a => `<div><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>`).join('') +
           (d.camp ? `<div><span class="small">Night</span><br><b>${esc(d.camp.name)}</b></div>` : '') +
           `<button class="btn-small" data-go="${s}">Open this day</button></div>`;
       }
@@ -922,7 +1005,7 @@
     return `<div class="cell"><div class="row spread"><b>${esc(t.name)}</b>${corner}</div>
       <div class="stats four" style="margin:8px 0"><div><div class="num">${t.km == null ? 'n/a' : km(t.km)}</div><div class="lab">distance</div></div><div><div class="num">${t.gain == null ? 'n/a' : t.gain + ' m'}</div><div class="lab">climb</div></div>
       <div><div class="num">${t.secs ? hm(t.secs / 3600) : 'n/a'}</div><div class="lab">start to end</div></div><div><div class="num">${t.hr ? t.hr : t.secs && t.km ? (t.km / (t.secs / 3600)).toFixed(1) : 'n/a'}</div><div class="lab">${t.hr ? 'avg heart' : 'km an hour'}</div></div></div>${spark(t.prof)}
-      ${d.km && t.km != null && t.gain != null ? `<div class="small" style="margin-top:6px">Against the day's plan: ${t.km >= d.km ? '+' : '−'}${km(Math.abs(t.km - d.km))}, ${t.gain >= d.gain ? '+' : '−'}${Math.abs(t.gain - d.gain)} m climb.</div>` : ''}</div>`;
+      ${d.km && t.km != null && t.gain != null ? `<div class="small" style="margin-top:6px">Against the day's plan: ${t.km >= d.km ? '+' : '−'}${km(Math.abs(t.km - d.km))}, ${t.gain >= d.gain ? '+' : '−'}${Math.abs(t.gain - d.gain)} m climb.</div>` : ''}${tookHtml(t, d)}</div>`;
   }
 
   // ── Garmin sync, through the small server ────────────
@@ -979,7 +1062,7 @@
         if (old[w.id] && old[w.id].pts) { w.pts = old[w.id].pts; w.prof = old[w.id].prof; }
         (by[dt] = by[dt] || []).push(w);
       });
-      store.garmin = { byDate: by, last: Date.now() }; save();
+      store.garmin = { byDate: by, last: Date.now() }; save(); readEngine(); // new walks change the forecast
       const need = []; Object.values(by).forEach(a => a.forEach(w => { if (!w.pts && w.km) need.push(w); }));
       need.sort((a, b) => (a.start < b.start ? 1 : -1));
       const n = (j.workouts || []).length;
@@ -1162,6 +1245,7 @@
     else if (ds.eup != null || ds.edown != null) { const d = day(shown), ids = d.acts.map(a => a.id), i = +(ds.eup != null ? ds.eup : ds.edown), j = ds.eup != null ? i - 1 : i + 1; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
     else if (ds.ecamp != null) { const d = day(shown); if (+ds.ecamp !== d.campIdx) setKey('camp', dk(d.src), +ds.ecamp); } // tapping the one already chosen changes nothing (it may be one kept from another region)
     else if (ds.eeve != null) { const t = day(shown + 1); setKey('eve', dk(t.src), !t.eve); } // the planner keeps this on the day being driven to
+    else if (ds.tmode != null) { store.tmode = ds.tmode; save(); readEngine(); render(true); }
     else if (ds.wsize != null) { const mid = win.a + win.n / 2; win.n = +ds.wsize; win.a = Math.round(mid - win.n / 2); paintLoad(); }
     else if (ds.wmove != null) { win.a += +ds.wmove; paintLoad(); }
     else if (ds.wgrow != null) { win.n += +ds.wgrow; paintLoad(); }
@@ -1232,8 +1316,10 @@
     const dt = e.target.dataset && e.target.dataset.note;
     if (dt) { store.notes[dt] = e.target.value; touch('note|' + dt); save(); }
   });
+  view.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.tw) tOpen[e.target.dataset.tw] = e.target.open; }, true);
   view.addEventListener('change', e => {
     const el = e.target, ds = el.dataset || {};
+    if (ds.tstart && /^\d\d:\d\d$/.test(el.value)) { startAt[ds.tstart] = el.value; const a = day(shown).acts.find(x => x.id === ds.tstart), tb = el.closest('details').querySelector('tbody'); if (a && a.t && tb) tb.innerHTML = timesRows(a); }
     if (ds.gpx && el.files[0]) {
       const f = el.files[0], r = new FileReader();
       r.onload = () => {
