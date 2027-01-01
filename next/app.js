@@ -667,7 +667,7 @@
 
   // ── Plan ─────────────────────────────────────────────
   const open = {};
-  let ovOpen = '';
+  let ovOpen = '', shareOpen = false;
   function overviewHtml() { // the trip at a glance, behind three buttons so the days come first
     let o = null; try { o = ENG.overview(); } catch (e) {}
     if (!o || !DER) return '';
@@ -763,11 +763,12 @@
   }
   function tripsHtml() { // which trip this is, who is on it, how to invite someone, and the way to other trips
     const T = window.TRIPS, names = Object.values(store.who || {}).filter(Boolean);
-    let h = `<div class="card"><h2>${esc(OWN ? TRIP.name || 'This trip' : 'Your trip')}</h2>`;
-    if (OWN) {
+    let h = `<div class="card" id="tcard"><h2>${esc(OWN ? TRIP.name || 'This trip' : 'Your trip')}</h2>`;
+    const phrase = OWN ? TRIP.phrase : (() => { try { return localStorage.getItem('tripnext-pass') || ''; } catch (e) { return ''; } })();
+    if (phrase) {
       if (names.length) h += `<p class="small">On this trip: ${esc(names.join(', '))}.</p>`;
       h += `<p class="small">To bring someone in, send them the link or tell them the phrase. Anyone with it can see and change this trip.</p>
-        <p><b style="user-select:all">${esc(TRIP.phrase)}</b></p><button id="tinvite" class="btn-small">Share the invite link</button><p class="small" role="status" id="tmsg"></p>`;
+        <p><b style="user-select:all">${esc(phrase)}</b></p><button id="tinvite" data-phrase="${esc(phrase)}" class="btn-small">Share the invite link</button><p class="small" role="status" id="tmsg"></p>`;
     }
     T.list().filter(t => t.id !== OWN).forEach(t => { h += `<button class="btn-small" data-topen="${esc(t.id)}">Switch to ${esc(t.name)}</button>`; });
     if (OWN && T.hasHome()) h += `<button class="btn-small" data-topen="">Back to your own trip</button>`;
@@ -787,7 +788,7 @@
   }
   function renderPlan() {
     const moving = !!draft;
-    let h = `<div class="row spread"><h1>Plan</h1>${moving || !canEdit() ? '' : `<button id="move" class="btn-small">Move days</button>`}</div>`;
+    let h = `<div class="row spread"><h1>Plan</h1>${moving ? '' : `<span class="row" style="gap:6px"><button id="tshare" class="btn-small" aria-expanded="${shareOpen}">Share trip</button>${canEdit() ? `<button id="move" class="btn-small">Move days</button>` : ''}</span>`}</div>`;
     h += moving
       ? `<p class="small">Tap ▲ or ▼ to slide a day earlier or later. Its stops go with it and the days between shift along. Where you sleep can change, so each day shows its night. A walk over several days moves as one. Booked days are locked and stay put: tap Locked to free one. Days already gone are not shown. Nothing changes until you lock it in.</p>`
       : `<p class="small">${N} days, ${esc(dlabel(TRIP.days[0].date))} to ${esc(dlabel(TRIP.days[N - 1].date))}. Tap a day to open it.</p>`;
@@ -809,6 +810,7 @@
       h += `<div class="bar"><button id="lock" class="btn-main grow" ${draft.every((v, i) => v === lockedOrder()[i]) ? 'disabled' : ''}>Lock in</button><button id="discard">Discard</button></div>`;
       view.innerHTML = h; return;
     }
+    if (shareOpen) h += tripsHtml();
     if (canEdit()) h += overviewHtml();
     for (let s = 0; s < N; s++) {
       const { d, isT, top } = planRow(s), past = s < todayIdx;
@@ -821,7 +823,7 @@
       h += `</div>`;
     }
     if (store.order) h += `<button id="reset" class="btn-small">Put the days back in their original order</button>`;
-    h += tripsHtml();
+    if (!shareOpen) h += tripsHtml();
     view.innerHTML = h; wireLoad();
   }
 
@@ -1166,7 +1168,8 @@
     else if (b.id === 'whard') hardest();
     else if (ds.topen != null) window.TRIPS.open(ds.topen);
     else if (b.id === 'tmenu') window.TRIPS.menu();
-    else if (b.id === 'tinvite') { const url = window.TRIPS.link(TRIP.phrase), msg = document.getElementById('tmsg');
+    else if (b.id === 'tshare') { shareOpen = !shareOpen; render(true); if (shareOpen) view.scrollTop = 0; }
+    else if (b.id === 'tinvite') { const url = window.TRIPS.link(b.dataset.phrase || TRIP.phrase), msg = document.getElementById('tmsg');
       if (navigator.share) navigator.share({ title: TRIP.name, text: 'Join our trip in Trip companion', url }).catch(() => {});
       else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => { msg.textContent = 'Link copied.'; }, () => { msg.textContent = url; }); else msg.textContent = url; }
     else if (b.id === 'ovbook' || b.id === 'ovsum' || b.id === 'ovload') { const k = { ovbook: 'book', ovsum: 'sum', ovload: 'load' }[b.id]; ovOpen = ovOpen === k ? '' : k; render(true); }
@@ -1423,7 +1426,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '37';
+  const APP_VERSION = '38';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
