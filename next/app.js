@@ -250,7 +250,10 @@
     DER.forEach(d => {
       const was = d.acts.reduce((t, a) => t + (a.hrs || 0), 0); d.acts.forEach(setTime);
       if (!d.acts.some(a => a.t)) return;
-      d.total = Math.max(0, d.total - was + d.acts.reduce((t, a) => t + (a.hrs || 0), 0));
+      const rest = d.total - was;
+      d.total = Math.max(0, rest + d.acts.reduce((t, a) => t + (a.hrs || 0), 0));
+      // the longest this day gets under any of the three, so the load chart can keep one scale for all of them
+      d.most = Math.max(0, rest + d.acts.reduce((t, a) => t + (a.t ? Math.max(a.t.nai, a.t.doc ? a.t.doc.mid : 0, a.t.pred ? a.t.pred.v : 0) : a.hrs || 0), 0));
       const over = l => d.total > l.hrs || d.gain > l.gain || d.km > l.km || d.paddle > l.paddle;
       d.level = over(LIMITS[1]) ? 2 : over(LIMITS[0]) ? 1 : 0;
       d.warns = d.warns.filter(w => !/^(Day very overloaded|Long day|Very big day):/.test(w.msg));
@@ -326,7 +329,7 @@
     ].filter(r => r[3]);
     return `<div class="modes" style="display:grid;grid-template-columns:1.6em auto 1fr;gap:6px 8px;align-items:baseline;margin:8px 0">
       <span aria-hidden="true">⏱</span><b>In all</b><b style="text-align:right">${hm(sum('total'))}</b>` +
-      rows.map(r => `<span aria-hidden="true">${r[0]}</span><span>${r[1]}</span><span style="text-align:right;font-variant-numeric:tabular-nums">${r[2].filter(Boolean).join(' · ')}</span>`).join('') + `</div>`;
+      rows.map(r => `<span aria-hidden="true">${r[0]}</span><span>${r[1]}</span><span style="text-align:right;font-variant-numeric:tabular-nums">${r[2].filter(Boolean).map(nb).join(' · ')}</span>`).join('') + `</div>`;
   }
   // The same figures on one line, for lists: a piece per mode, led by its icon, nothing that is zero, no drive under 5 minutes.
   const modeBits = d => [
@@ -791,9 +794,9 @@
     if (!DER) return '';
     if (!win) win = { a: Math.max(todayIdx, 0), n: 7 };
     winFix();
-    const max = Math.max.apply(null, DER.map(d => d.total).concat(1)), col = ['var(--accent, #0F5C4A)', 'var(--warn-ink)', 'var(--crit-ink)'];
+    const max = Math.max.apply(null, DER.map(d => Math.max(d.total, d.most || 0)).concat(1)), col = ['var(--accent, #0F5C4A)', 'var(--warn-ink)', 'var(--crit-ink)'];
     const sizeBtn = n => `<button class="chip" data-wsize="${n}" aria-pressed="${win.n === n}">${n} days</button>`;
-    return `<h2>Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included. Drag the window along the trip, or pull its ends to make it longer or shorter.</p>
+    return `<h2>Load, day by day</h2><p class="small">Bar height is the hours in the day, driving included, on the same scale for DOC, Naismith and Predicted. Drag the window along the trip, or pull its ends to make it longer or shorter.</p>
       <div class="row wrap" style="gap:6px">${[3, 5, 7, 14].map(sizeBtn).join('')}<button class="chip" id="whard">Hardest stretch</button></div>
       <div id="lbars" style="position:relative;display:flex;align-items:flex-end;gap:2px;height:84px;touch-action:pan-y;user-select:none;-webkit-user-select:none;margin:8px 11px">` +
       DER.map((d, i) => `<span title="${esc(dlabel(d.date))}" style="flex:1;min-width:0;border-radius:2px;height:${Math.max(4, Math.round(d.total / max * 100))}%;background:${col[d.level]};opacity:${i < todayIdx ? .45 : 1}"></span>`).join('') +
