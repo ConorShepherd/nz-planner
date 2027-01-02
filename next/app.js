@@ -755,6 +755,12 @@
 
   // ── Plan ─────────────────────────────────────────────
   const open = {}, campOpen = {};
+  const aboutOpen = {};
+  // What the Plan list shows when a stop is tapped: its description, booking note and link
+  function planAbout(a) {
+    const bits = [a.notes ? `<p>${esc(a.notes)}</p>` : '', a.bookNote ? `<p><b>Booking:</b> ${esc(a.bookNote)}</p>` : '', a.link ? `<p><a href="${esc(a.link)}" target="_blank" rel="noopener">Booking and info</a></p>` : ''].join('');
+    return bits ? `<div class="about">${bits}</div>` : '';
+  }
   let ovOpen = '', shareOpen = false;
   function overviewHtml() { // the trip at a glance, behind three buttons so the days come first
     let o = null; try { o = ENG.overview(); } catch (e) {}
@@ -912,7 +918,7 @@
       const { d, isT, top } = planRow(s), past = s < todayIdx;
       h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${lvl(d)}</span></button>`;
       if (open[s]) {
-        h += `<div class="body">` + d.acts.map((a, ai) => `<div class="row" style="align-items:flex-start;gap:10px"><div class="grow"><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>${canEdit() && !isOption(a) ? `<span class="movers">${d.acts.length > 1 ? `<button data-pup="${s}|${ai}" aria-label="Move ${esc(a.name)} earlier in the day" ${ai ? '' : 'disabled'}>▲</button><button data-pdown="${s}|${ai}" aria-label="Move ${esc(a.name)} later in the day" ${ai < d.acts.length - 1 ? '' : 'disabled'}>▼</button>` : ''}<button data-prm="${s}|${ai}" aria-label="Remove ${esc(a.name)} from ${esc(dlabel(d.date))}">✕</button></span>` : ''}</div>`).join('') +
+        h += `<div class="body">` + d.acts.map((a, ai) => `<div class="row" style="align-items:flex-start;gap:10px"><div class="grow">${planAbout(a) ? `<button class="plain-name" data-pabout="${s}|${ai}" aria-expanded="${!!aboutOpen[s + '|' + a.id]}"><b>${esc(a.name)}</b> <span class="chev" aria-hidden="true">${aboutOpen[s + '|' + a.id] ? '▾' : '▸'}</span></button>` : `<b>${esc(a.name)}</b>`}<div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}${aboutOpen[s + '|' + a.id] ? planAbout(a) : ''}</div>${canEdit() && !isOption(a) ? `<span class="movers">${d.acts.length > 1 ? `<button data-pup="${s}|${ai}" aria-label="Move ${esc(a.name)} earlier in the day" ${ai ? '' : 'disabled'}>▲</button><button data-pdown="${s}|${ai}" aria-label="Move ${esc(a.name)} later in the day" ${ai < d.acts.length - 1 ? '' : 'disabled'}>▼</button>` : ''}<button data-prm="${s}|${ai}" aria-label="Remove ${esc(a.name)} from ${esc(dlabel(d.date))}">✕</button></span>` : ''}</div>`).join('') +
           (d.camp || (d.camps && d.camps.length) ? `<div class="row" style="align-items:flex-start;gap:10px"><div class="grow"><span class="small">Night</span><br><b>${esc(d.camp ? d.camp.name : 'Not chosen')}</b></div>${canEdit() && d.camps && d.camps.length > 1 ? `<button class="btn-small" data-pnight="${s}" aria-expanded="${!!campOpen[s]}" style="flex:none">${campOpen[s] ? 'Close' : 'Change'}</button>` : ''}</div>` : '') +
           (campOpen[s] && canEdit() && d.camps ? `<ul class="stops">` + d.camps.map((c, i) => `<li><div class="grow"><b>${esc(c.name)}</b><div class="small">${esc(campKind(c))}${c.sc ? ' · certified self-contained vans only' : ''}</div></div>${i === d.campIdx ? `<span class="pill">Chosen</span>` : `<button class="btn-small" data-pcamp="${s}|${i}" aria-label="Sleep at ${esc(c.name)} on ${esc(dlabel(d.date))}">Choose</button>`}</li>`).join('') + `</ul>` : '') +
           `<div class="row" style="gap:8px">${canEdit() ? `<button class="btn-small grow" data-padd="${s}">Add a stop</button>` : ''}<button class="btn-small grow" data-go="${s}">Open this day</button></div></div>`;
@@ -1314,6 +1320,7 @@
       const said = (document.getElementById('toast') || {}).textContent || ''; // a campsite may have been cleared by the change
       toast('Removed ' + short(gone.name) + ' from ' + dlabel(d.date) + '.' + (said ? ' ' + said : ''), 9000, 'Undo', () => { setKey('sched', key, had); }); }
     else if (ds.pup != null || ds.pdown != null) { const [ps, i] = (ds.pup != null ? ds.pup : ds.pdown).split('|').map(Number), d = day(ps), ids = d.acts.map(a => a.id), j = ds.pup != null ? i - 1 : i + 1; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; setStops(d, ids); }
+    else if (ds.pabout != null) { const [ps, i] = ds.pabout.split('|').map(Number), a = day(ps).acts[i]; if (a) { const k = ps + '|' + a.id; aboutOpen[k] = !aboutOpen[k]; render(true); } }
     else if (ds.pnight != null) { campOpen[ds.pnight] = !campOpen[ds.pnight]; render(true); }
     else if (ds.pcamp != null) { const [ps, i] = ds.pcamp.split('|').map(Number), d = day(ps); campOpen[ps] = false; if (i !== d.campIdx) setKey('camp', dk(d.src), i); else render(true); }
     else if (ds.padd != null) { shown = +ds.padd; editing = true; equery = ''; go('today'); }
@@ -1552,7 +1559,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '52';
+  const APP_VERSION = '53';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

@@ -145,3 +145,8 @@ h3.zone { margin: 14px 0 4px; font-size: 16px; }
 .tw summary { min-height: 44px; display: flex; align-items: center; color: var(--accent); }
 :root[data-theme="dark"] .tw summary { color: var(--ink); }
 .tw input { font: inherit; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--ground); color: var(--ink); }
+
+.plain-name { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-height: 30px; }
+.plain-name .chev { color: var(--muted); font-size: 13px; }
+.about { margin-top: 6px; font-size: 14px; color: var(--muted); }
+.about p { margin: 0 0 6px; }
