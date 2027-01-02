@@ -58,5 +58,6 @@ end('Nelson Lakes', "    { name:'Poor Petes Hut (DOC, 2 bunks, free, no booking)
 end('Wanaka', "    { name:'Aspiring Flats (wild camping, walk-in)', coords:[-44.4970,168.8000], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/otago/places/mount-aspiring-national-park/things-to-do/tracks/east-matukituki-valley-tracks/', type:'doc-standard', selfContainedOnly:false },");
 end('Mt Cook', "    { name:'Twin Stream bivvies (wild camping, walk-in)', coords:[-43.9300,170.1200], link:'https://climbnz.org.nz/comment/1060', type:'doc-standard', selfContainedOnly:false },");
 end('Hokitika', "    { name:'Cedar Flat Hut (DOC, 12 bunks, $15, pre-book)', coords:[-42.9100,171.1100], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/west-coast/places/kokatahi-river-whitcombe-river-area/things-to-do/huts/cedar-flat-hut/', type:'hut', selfContainedOnly:false },");
+end('Mt Cook', "    { name:'Monument Hut, Hopkins Valley (DOC, 6 bunks, walk-in)', coords:[-44.0939,169.8453], link:'https://www.doc.govt.nz/parks-and-recreation/places-to-go/canterbury/places/ruataniwha-conservation-park/things-to-do/huts/monument-hut/', type:'hut', selfContainedOnly:false },");
 fs.writeFileSync(file, h);
 console.log('places added to', file);
