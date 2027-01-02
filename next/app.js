@@ -233,7 +233,7 @@
   // times.js does the sums. The chosen time replaces the planner's hours for each walk, and the day's total,
   // its size and the warnings about long days are worked out again from it with the planner's own limits.
   const W = window.WALK, TMODES = [['doc', 'DOC'], ['nai', 'Naismith'], ['pred', 'Predicted']];
-  let pace = null;
+  let pace = null, paceFrom = '';
   const recOn = date => store.garmin.byDate[date] || [];
   const paceDays = () => (DER || []).filter(d => d.date <= todayIso).map(d => ({ acts: d.acts, rec: recOn(d.date) }));
   const tmode = () => { const m = store.tmode || 'pred'; return m === 'pred' && !pace ? 'nai' : m; };
@@ -246,7 +246,13 @@
   }
   const LIMITS = [{ hrs: 10, gain: 800, km: 20, paddle: 4 }, { hrs: 13, gain: 1400, km: 30, paddle: 7 }]; // as DAY_LIMITS in the planner
   function applyTimes() {
-    pace = W.learn(paceDays());
+    pace = W.learn(paceDays()); paceFrom = '';
+    if (!OWN) { try { if (pace) localStorage.setItem('tripnext-pace', JSON.stringify(pace)); } catch (e) {} }
+    else if (!pace) { // a shared trip has no recorded walks of its own: use the pace learnt on this phone's own trip
+      try { pace = JSON.parse(localStorage.getItem('tripnext-pace') || 'null'); } catch (e) { pace = null; }
+      if (!pace || !(pace.k > 0)) { try { const by = (JSON.parse(localStorage.getItem('tripnext-v1') || '{}').garmin || {}).byDate || {}; pace = W.learn(Object.keys(by).map(k => ({ acts: [], rec: by[k] }))); } catch (e) { pace = null; } }
+      if (pace) paceFrom = 'your own trip';
+    }
     DER.forEach(d => {
       const was = d.acts.reduce((t, a) => t + (a.hrs || 0), 0); d.acts.forEach(setTime);
       if (!d.acts.some(a => a.t)) return;
@@ -276,15 +282,17 @@
     const m = tmode();
     if (m === 'pred') return hm(a.hrs) + ' predicted (' + span(a.t.pred) + ')' + (a.t.pred.beyond.length ? ' ⚠' : '');
     if (m === 'doc' && a.t.doc) return docTxt(a.t.doc) + ' by ' + a.t.doc.by;
-    return hm(a.hrs) + ' by Naismith';
+    return hm(a.hrs) + ' by Naismith' + (m === 'doc' ? ' (no DOC time)' : '');
   }
   function timesSwitch() {
     if (!DER) return '';
     const m = tmode();
-    const why = m === 'pred' ? `From ${pace.n} recorded walks: ${pace.k.toFixed(2)} times Naismith${pace.docK ? `, and ${Math.round(pace.docK * 100)}% of DOC's time on ${pace.docN} of them` : ''}. Includes stops.`
-      : m === 'doc' ? 'DOC’s published times, the middle where it gives a range. Walks without one use Naismith.'
+    const walks = [], seen = {}; DER.forEach(d => d.acts.forEach(a => { if (a.t && !seen[a.id]) { seen[a.id] = 1; walks.push(a); } }));
+    const noDoc = walks.filter(a => !a.t.doc).length;
+    const why = m === 'pred' ? `From ${pace.n} recorded walks${paceFrom ? ' on ' + paceFrom : ''}: ${pace.k.toFixed(2)} times Naismith${pace.docK ? `, and ${Math.round(pace.docK * 100)}% of DOC's time on ${pace.docN} of them` : ''}. Includes stops.`
+      : m === 'doc' ? 'DOC’s published times, the middle where it gives a range. ' + (noDoc ? `DOC has no time that fits ${noDoc} of the ${walks.length} walks in this trip as planned: those use Naismith and say so.` : 'Every walk in this trip has one.')
       : 'Naismith’s rule: 5 km an hour, plus an hour for every 600 m of climb. No stops.';
-    const no = !pace ? (OWN ? ' Predicted needs recorded walks from a Garmin.' : ' Predicted needs at least 3 recorded walks on this phone: sync Garmin in the Journal.') : '';
+    const no = !pace ? (OWN ? ' Predicted needs at least 3 recorded walks from your own trip on this phone.' : ' Predicted needs at least 3 recorded walks on this phone: sync Garmin in the Journal.') : '';
     return `<div><div class="row wrap" style="gap:6px" role="group" aria-label="Walking times"><span class="small">Walking times</span>${TMODES.map(o => `<button class="chip" data-tmode="${o[0]}" aria-pressed="${m === o[0]}" ${o[0] === 'pred' && !pace ? 'disabled' : ''}>${o[1]}</button>`).join('')}</div>
       <p class="small" style="margin-top:4px">${esc(why + no)}</p></div>`;
   }
@@ -1559,7 +1567,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '56';
+  const APP_VERSION = '57';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {

@@ -15,7 +15,14 @@
     'ni-tac': [7, 8], 'ni-tama-lakes': [5, 6], 'ni-taranaki-falls': [2, 2], 'ni-silica-rapids': [2.5, 2.5], 'ni-tnc-1': [3, 5], 'ni-tnc-2': [13, 13, 'sum'],
     'ni-pouakai-crossing': [7.5, 9.5], 'ni-pouakai-circuit': [10, 14, 'sum'], 'ni-pouakai-circuit-1': [3, 4], 'ni-pouakai-circuit-2': [7, 10, 'sum'], 'ni-pouakai-tarns': [5, 5, 'sum'],
     'ni-taranaki-summit': [8, 10], 'ni-kidnappers-walk': [5, 5], 'ni-kaweka-2': [2.75, 3.75, 'sum'], 'ni-waikaremoana-1': [4, 6], 'ni-waikareiti': [2, 2], 'ni-holdsworth': [12, 12, 'sum'],
-    'si-heaphy-1': [5, 5], 'si-heaphy-2': [6.5, 6.5, 'sum'], 'si-heaphy-3': [6, 6], 'si-heaphy-4': [5, 5], 'si-scotts-beach': [2, 2], 'si-lake-daniell': [6, 6, 'sum']
+    'si-heaphy-1': [5, 5], 'si-heaphy-2': [6.5, 6.5, 'sum'], 'si-heaphy-3': [6, 6], 'si-heaphy-4': [5, 5], 'si-scotts-beach': [2, 2], 'si-lake-daniell': [6, 6, 'sum'],
+    // South Island places added 2 January 2027. DOC's times as the thread that planned them read them that day; only
+    // where DOC's time covers the whole of the day as planned (none for days with an unmarked summit or side trip).
+    'si-matiri-1': [1.5, 1.5], 'si-matiri-2': [6, 6, 'sum'], 'si-matiri-4': [4.5, 4.5], 'si-thousand-acre-day': [15, 15, 'sum'], 'si-ballroom-overhang': [4, 4],
+    'si-east-matukituki-1': [4, 5, 'sum'], 'si-east-matukituki-2': [4, 5, 'sum'], 'si-camp-stream': [6, 8, 'sum'], 'si-stag-saddle': [14, 16, 'sum'],
+    'si-cedar-flat': [4, 5], 'si-cedar-flat-2': [4, 5], 'si-cedar-flat-day': [8, 10, 'sum'], 'si-mt-brown-day': [6, 8, 'sum', 'Remote Huts'],
+    'si-travers-sabine-1': [16.5, 19.5, 'sum'], 'si-travers-sabine-2': [14, 14, 'sum'], 'si-inland-pack': [8, 8], 'si-gillespie-1': [12, 14, 'sum'], 'si-brodrick-1': [9, 9],
+    'si-heaphy-hut-day': [10, 10, 'sum'], 'si-copland-day': [14, 14, 'sum'], 'si-doubting-devil': [11, 11, 'sum'], 'si-mataketake-1': [9, 9], 'si-mataketake-2': [8, 8]
   };
   const five = h => Math.round(h * 12) / 12, sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
   const naismith = (km, gain) => km / 5 + gain / 600;
