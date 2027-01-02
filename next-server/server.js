@@ -146,23 +146,68 @@ function toWorkout(a) {
   };
 }
 
-const listCache = new Map(); // "from|to" -> { at, items }
-async function listWorkouts(from, to) {
-  const k = from + '|' + to, hit = listCache.get(k);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.items;
-  const items = [];
-  for (let start = 0; start < 400; start += 50) {
-    const page = await garmin(`/activitylist-service/activities/search/activities?start=${start}&limit=50&startDate=${from}&endDate=${to}`);
-    const rows = Array.isArray(page) ? page : (page && (page.activities || page.activityList || page.items)) || [];
-    rows.forEach(a => items.push(toWorkout(a)));
-    if (rows.length < 50) break;
+// ── Recorded walks are kept in our own database ──
+// Garmin allows an account only a handful of requests a day, and the free server forgets everything when it
+// sleeps. So each walk is saved once fetched, each recorded line is fetched from Garmin only once ever, and when
+// Garmin says wait, what we have is given with a note of how old it is. A phone also hands over what it
+// already holds (POST /workouts). kv 'walks' says which dates are covered and when Garmin last answered.
+async function savedWalks() {
+  try {
+    const p = await db(), cov = (await p.query(`select v from kv where name = 'walks'`)).rows[0];
+    return { p, cov: cov ? cov.v : null };
+  } catch (e) { if (e.code !== 'no_db') console.log('saved walks not read:', e.code || e.name); return { p: null, cov: null }; }
+}
+const setCover = (p, c) => p.query(`insert into kv (name, v) values ('walks', $1) on conflict (name) do update set v = excluded.v`, [JSON.stringify(c)]);
+// maxAge: how old, in minutes, our own copy may be before Garmin is asked. Returns { items, at, wait }: at is when
+// Garmin last answered, and wait is set when it was asked (or could not be) and only our own copy could be given.
+async function listWorkouts(from, to, maxAge = 10) {
+  const { p, cov } = await savedWalks(), covers = cov && cov.from <= from;
+  const mine = async () => (await p.query(`select v from workouts where day >= $1 and day <= $2 order by v->>'start' desc`, [from, to])).rows.map(r => r.v);
+  // Old enough days can't gain a walk any more: watches are synced within a day or two.
+  const settled = covers && Date.parse(to) + 72 * 3600000 < cov.at;
+  if (covers && cov.to >= to && (settled || Date.now() - cov.at < maxAge * 60000)) return { items: await mine(), at: cov.at };
+  const a = covers ? cov.from : from, z = cov && cov.to > to ? cov.to : to, items = []; // ask for everything covered so far at once: it is the same one request
+  try {
+    for (let start = 0; start < 400; start += 50) {
+      const page = await garmin(`/activitylist-service/activities/search/activities?start=${start}&limit=50&startDate=${a}&endDate=${z}`);
+      const rows = Array.isArray(page) ? page : (page && (page.activities || page.activityList || page.items)) || [];
+      rows.forEach(x => items.push(toWorkout(x)));
+      if (rows.length < 50) break;
+    }
+  } catch (e) {
+    if (!covers || !/^(garmin_|no_key|bad_key)/.test(e.code || '')) throw e;
+    return { items: await mine(), at: cov.at, wait: { code: e.code, until: e.extra ? e.extra.until : null } };
   }
-  listCache.set(k, { at: Date.now(), items });
-  return items;
+  const at = Date.now();
+  if (p) {
+    await keepWalks(p, items, true);
+    await p.query('delete from workouts where day >= $1 and day <= $2 and not (id = any($3))', [a, z, items.map(w => w.id)]); // deleted on Garmin
+    await setCover(p, { from: a, to: z, at });
+  }
+  return { items: items.filter(w => { const d = dayOf(w); return d >= from && d <= to; }), at };
+}
+const dayOf = w => String(w.start || w.startUtc || '').slice(0, 10);
+async function keepWalks(p, items, newer) { // newer: these came from Garmin just now, so they replace what is there
+  for (const w of items) if (isDate(dayOf(w))) await p.query(`insert into workouts (id, day, v) values ($1, $2, $3) on conflict (id) do ${newer ? 'update set day = excluded.day, v = excluded.v' : 'nothing'}`, [w.id, dayOf(w), JSON.stringify(w)]);
+}
+// What a phone already fetched, so it is here too even while Garmin is refusing. Only fills gaps.
+const text = (v, n) => (v == null ? null : String(v).slice(0, n));
+const line = (v, max, ok) => (Array.isArray(v) && v.length <= max && v.every(ok) ? v : null);
+async function takeWalks(b) {
+  if (!isDate(b.from) || !isDate(b.to) || b.to < b.from || !(num(b.at) > 0) || !Array.isArray(b.workouts) || b.workouts.length > 400) throw problem(400, 'bad_walks', 'The walks were not readable.');
+  const p = await db(), good = b.workouts.filter(w => w && /^garmin-\d{1,20}$/.test(w.id) && isDate(dayOf(w)));
+  await keepWalks(p, good.map(w => ({ id: w.id, source: 'garmin', person: PERSON, name: text(w.name, 200) || 'Activity', type: text(w.type, 60) || 'other', start: text(w.start, 19), startUtc: text(w.startUtc, 24), km: num(w.km), gain: num(w.gain), secs: num(w.secs), moving: num(w.moving), hr: num(w.hr) })));
+  for (const w of good) {
+    const pts = line(w.pts, 200, x => Array.isArray(x) && x.length === 2 && x.every(n => num(n) != null)), prof = line(w.prof, 100, n => num(n) != null);
+    if (pts) await p.query('update workouts set track = $2 where id = $1 and track is null', [w.id, JSON.stringify({ pts, prof: prof || [] })]);
+  }
+  const { cov } = await savedWalks(), at = Math.min(b.at, Date.now());
+  if (!cov) await setCover(p, { from: b.from, to: b.to, at });
+  else if (b.from <= cov.to && b.to >= cov.from) await setCover(p, { from: b.from < cov.from ? b.from : cov.from, to: b.to > cov.to ? b.to : cov.to, at: Math.max(at, cov.at) });
+  return { ok: true, kept: good.length };
 }
 
 // ── The recorded line and height profile, from the activity's FIT file ──
-const trackCache = new Map();
 const SEMI = 180 / 2 ** 31;
 function sample(arr, n) {
   if (arr.length <= n) return arr;
@@ -179,7 +224,8 @@ export function trackFromFit(buf) {
   return { pts, prof };
 }
 async function getTrack(id) {
-  if (trackCache.has(id)) return trackCache.get(id);
+  const { p } = await savedWalks(), had = p && (await p.query('select track from workouts where id = $1', ['garmin-' + id])).rows[0];
+  if (had && had.track) return had.track;
   const zip = await garmin('/download-service/files/activity/' + id, true);
   let fit = null;
   if (zip[0] === 0x50 && zip[1] === 0x4b) { // a ZIP: take the first .fit inside
@@ -188,8 +234,7 @@ async function getTrack(id) {
     fit = name ? Buffer.from(files[name]) : null;
   } else fit = zip;
   const track = (fit && trackFromFit(fit)) || { pts: [], prof: [] };
-  if (trackCache.size > 300) trackCache.clear();
-  trackCache.set(id, track);
+  if (p) await p.query('update workouts set track = $2 where id = $1', ['garmin-' + id, JSON.stringify(track)]);
   return track;
 }
 
@@ -205,6 +250,7 @@ const SCHEMA = `create sequence if not exists entries_seq;
   create table if not exists trips (id text primary key, hash text not null, made bigint not null);
   create table if not exists tentries (trip text not null, k text not null, v jsonb, t bigint not null, by text, seq bigint not null, primary key (trip, k));
   create index if not exists tentries_seq_idx on tentries (trip, seq);
+  create table if not exists workouts (id text primary key, day text not null, v jsonb not null, track jsonb);
   create table if not exists mcp_grants (id text primary key, trip text not null, client text, may text not null, made bigint not null, n int not null, off boolean not null default false);
   create table if not exists mcp_changes (id bigserial primary key, trip text not null, grant_id text not null, at bigint not null, client text, summary text, undo jsonb not null, undone boolean not null default false);
   create index if not exists mcp_changes_trip_idx on mcp_changes (trip, id);`;
@@ -241,6 +287,8 @@ async function copyAcross(to, fromUrl) {
       if (tr.rows.length) console.log('database: copied', tr.rows.length, 'app-made trips with', tcopied, 'entries');
       const kv = await from.query(`select name, v from kv`).catch(() => ({ rows: [] }));
       for (const r of kv.rows) await c.query('insert into kv (name, v) values ($1, $2) on conflict (name) do nothing', [r.name, JSON.stringify(r.v)]);
+      const wk = await from.query('select id, day, v, track from workouts').catch(() => ({ rows: [] }));
+      for (const r of wk.rows) await c.query('insert into workouts (id, day, v, track) values ($1, $2, $3, $4) on conflict (id) do nothing', [r.id, r.day, JSON.stringify(r.v), r.track ? JSON.stringify(r.track) : null]);
       const gr = await from.query('select id, trip, client, may, made, n, off from mcp_grants').catch(() => ({ rows: [] })); // connected assistants stay connected
       for (const r of gr.rows) await c.query('insert into mcp_grants (id, trip, client, may, made, n, off) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing', [r.id, r.trip, r.client, r.may, r.made, r.n, r.off]);
       const top = Math.max(last, Number((await from.query(`select last_value from entries_seq`)).rows[0].last_value));
@@ -345,7 +393,7 @@ function tooManyTries(ip) {
   const now = Date.now(), t = (tries.get(ip) || []).filter(x => now - x < 10 * 60 * 1000);
   tries.set(ip, t); return t.length >= 20;
 }
-const mcp = makeMcp({ db: async () => db(), turn, garmin: (from, to) => listWorkouts(from, to) }); // Claude and other assistants: see mcp/
+const mcp = makeMcp({ db: async () => db(), turn, garmin: (from, to) => listWorkouts(from, to, 30) }); // Claude and other assistants: see mcp/
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 export const server = http.createServer(async (req, res) => {
@@ -369,6 +417,7 @@ export const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST') {
       if (url.pathname === '/state') return send(200, await syncState(await readBody(req, 2500000)));
+      if (url.pathname === '/workouts') return send(200, await takeWalks(await readBody(req, 2500000)));
     }
     if (req.method === 'GET' && url.pathname === '/plan') { // the whole plan in the planner's shape, for the morning report and the backup
       const r = await (await db()).query(`select v, t, by from entries where k = 'full'`);
@@ -384,7 +433,8 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/workouts') {
       const from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (!isDate(from) || !isDate(to)) return send(400, { error: 'dates' });
-      return send(200, { workouts: await listWorkouts(from, to) });
+      const got = await listWorkouts(from, to);
+      return send(200, { workouts: got.items, at: got.at, wait: got.wait });
     }
     const m = url.pathname.match(/^\/workouts\/garmin-(\d{1,20})\/track$/);
     if (m) return send(200, await getTrack(m[1]));
@@ -398,16 +448,5 @@ export const server = http.createServer(async (req, res) => {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   server.listen(PORT, () => console.log('listening on ' + PORT));
   if (process.env.NEON_DATABASE_URL) db().then(() => console.log('database: the lasting database is in use'), () => {});
-  // One quiet try at start: if there is a key, no saved sign-in and no wait, ask Garmin once and
-  // read one activity, so the log shows whether the key works without anyone tapping.
-  if (process.env.GARMIN_API_KEY) (async () => {
-    try {
-      await loadGarmin();
-      if (waiting()) return;
-      if (token) return;
-      const page = await garmin('/activitylist-service/activities/search/activities?start=0&limit=1');
-      const one = Array.isArray(page) ? page[0] : null;
-      console.log('garmin start check: ok,', Array.isArray(page) ? page.length + ' activity read' : 'answer was ' + typeof page, one ? '| fields: ' + Object.keys(one).join(',') : '');
-    } catch (e) { console.log('garmin start check failed:', e.code || e.name, e.status ? e.message : ''); }
-  })();
+  // Garmin is never asked at start: its daily allowance is too small to spend on waking up.
 }

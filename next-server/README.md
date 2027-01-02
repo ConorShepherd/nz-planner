@@ -5,7 +5,7 @@ Garmin Connect activities with their Personal API key and returns them to the ap
 
 - Every data route needs the app's sync token, which the app derives from the trip passphrase.
 - Secrets live only in the host's environment settings: `GARMIN_API_KEY`, `SYNC_TOKEN_HASH`, `ALLOW_ORIGIN`.
-- Nothing is stored on disk. The app keeps what it has synced on the phone.
+- Recorded walks (figures and lines) are kept in the private database, table `workouts`, because Garmin allows only a few requests a day. When Garmin says wait, the saved copy is given with `wait` and `at`. Phones hand over what they already have with `POST /workouts`.
 - `npm test` runs it against a stand-in for Garmin.
 
 ## Claude and other assistants (`mcp/`)

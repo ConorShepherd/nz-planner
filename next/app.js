@@ -1060,6 +1060,16 @@
     return `<div class="row spread"><div class="grow"><h2>Garmin Connect</h2><p class="small" role="status">${esc(gstate.msg || when)}</p></div>
       <button id="gsync" class="btn-small" ${gstate.busy ? 'disabled' : ''}>${gstate.busy ? 'Syncing…' : 'Sync now'}</button></div>`;
   }
+  // The walks this phone has are kept on the private server too, so the other phone and Claude can read them
+  // without asking Garmin, which allows only a few requests a day. Sent again only when something is new.
+  async function giveWalks() {
+    if (!canSync() || OWN) return;
+    const ws = Object.values(store.garmin.byDate).reduce((a, l) => a.concat(l), []).filter(w => /^garmin-/.test(w.id));
+    const sum = ws.map(w => w.id + (w.pts ? '+' : '')).sort().join();
+    if (!ws.length || store.gaveWalks === sum) return;
+    try { await api('/workouts', 30000, { from: TRIP.days[0].date, to: dayOn(store.garmin.last), at: store.garmin.last, workouts: ws }); store.gaveWalks = sum; save(); } catch (e) { /* next time */ }
+  }
+  const dayOn = ms => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); } catch (e) { return new Date(ms).toISOString().slice(0, 10); } };
   async function syncGarmin() {
     if (!canSync() || gstate.busy) return;
     if (store.garmin.wait > Date.now()) return gSay(waitText(store.garmin.wait), false); // Garmin said wait: don't ask at all
@@ -1073,7 +1083,8 @@
         if (old[w.id] && old[w.id].pts) { w.pts = old[w.id].pts; w.prof = old[w.id].prof; }
         (by[dt] = by[dt] || []).push(w);
       });
-      store.garmin = { byDate: by, last: Date.now() }; save(); readEngine(); // new walks change the forecast
+      if (j.wait) Object.values(old).forEach(w => { const dt = (w.start || w.startUtc || '').slice(0, 10), l = by[dt] = by[dt] || []; if (dt && !l.some(x => x.id === w.id)) l.push(w); }); // Garmin is refusing: the server gave its own copy, so drop nothing this phone has
+      store.garmin = { byDate: by, last: j.at || Date.now(), wait: j.wait ? j.wait.until || Date.now() + 15 * 60000 : 0 }; save(); readEngine(); // new walks change the forecast
       const need = []; Object.values(by).forEach(a => a.forEach(w => { if (!w.pts && w.km) need.push(w); }));
       need.sort((a, b) => (a.start < b.start ? 1 : -1));
       const n = (j.workouts || []).length;
@@ -1084,7 +1095,7 @@
         catch (e) { if (e.code === 'garmin_wait') { store.garmin.wait = e.until || Date.now() + 15 * 60000; save(); } break; }
         await pause(1200);
       }
-      gSay('', false);
+      gSay(j.wait && j.wait.until ? waitText(j.wait.until) : '', false); giveWalks();
       if (tab === 'journal' || tab === 'map') render(true);
     } catch (e) {
       if (e.code === 'garmin_wait') { store.garmin.wait = e.until || Date.now() + 15 * 60000; save(); }
@@ -1360,7 +1371,7 @@
 
   route();
   if (canSync()) {
-    syncState();
+    syncState().then(giveWalks);
     setInterval(() => { if (document.visibilityState === 'visible') syncState(); }, 60000);
     window.addEventListener('online', () => syncState());
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncState(); });
