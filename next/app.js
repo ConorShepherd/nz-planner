@@ -855,19 +855,19 @@
       if (names.length) h += `<p class="small">On this trip: ${esc(names.join(', '))}.</p>`;
       h += `<p class="small">To bring someone in, send them the link or tell them the phrase. Anyone with it can see and change this trip.</p>
         <p><b style="user-select:all">${esc(phrase)}</b></p><button id="tinvite" data-phrase="${esc(phrase)}" class="btn-small">Share the invite link</button><p class="small" role="status" id="tmsg"></p>`;
-      if (canSync()) h += `<button id="tclaude" class="btn-small" aria-expanded="${claudeOpen}">Plan with Claude</button>${claudeOpen ? claudeHtml() : ''}`;
+      if (canSync()) h += `<button id="tclaude" class="btn-small" aria-expanded="${claudeOpen}">Plan with Claude</button>${claudeOpen ? claudeHtml(phrase) : ''}`;
     }
     T.list().filter(t => t.id !== OWN).forEach(t => { h += `<button class="btn-small" data-topen="${esc(t.id)}">Switch to ${esc(t.name)}</button>`; });
     if (OWN && T.hasHome()) h += `<button class="btn-small" data-topen="">Back to your own trip</button>`;
     return h + `<button id="tmenu" class="btn-small">Start or join another trip</button></div>`;
   }
   let claudeOpen = false;
-  const claudeHtml = () => `<div style="margin-top:10px"><p>Chat with Claude about this trip and have it change the plan for you. Each person connects their own Claude, once.</p>
-    <ol class="small" style="padding-left:1.3em;margin:8px 0"><li>Copy this address:<br><b style="user-select:all;word-break:break-all">${esc(window.TRIPS.mcp)}</b><br><button id="tmcp" class="btn-small">Copy the address</button> <span role="status" id="cmsg"></span></li>
-    <li>In a browser, open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Claude's connectors page</a>. Tap Add, then Add custom connector, and paste the address.</li>
-    <li>Connect it, and type this trip's phrase when the page asks. You can choose whether it may change the trip or only read it.</li>
-    <li>In a chat, turn on the connector and ask, for example, “What's on tomorrow?” or “Move Saturday to Sunday”.</li></ol>
-    <p class="small">Changes show on everyone's phone at the next sync. Claude books nothing. If it can't connect, the server may be asleep: wait a minute and try again.</p></div>`;
+  const claudeHtml = phrase => `<div style="margin-top:10px;display:grid;gap:10px"><p>Chat with Claude about this trip and have it change the plan for you. Each person connects their own Claude, once.</p>
+    <a id="tcgo" class="btn btn-main" data-phrase="${esc(phrase)}" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Trip%20companion&amp;connectorUrl=${encodeURIComponent(window.TRIPS.mcp)}" target="_blank" rel="noopener">Connect to Claude</a>
+    <p class="small" role="status" id="cmsg" style="min-height:1.4em;margin:-4px 0"></p>
+    <p class="small">Claude opens with everything filled in. Confirm it, then enter the trip's phrase when asked (the button copies it for you). You can let Claude change the trip or only read it. Then ask in any chat, for example, “What's on tomorrow?” or “Move Saturday to Sunday”.</p>
+    <p class="small">Changes show on everyone's phone at the next sync. Claude books nothing.</p>
+    <details class="small"><summary>If the button doesn't work</summary><p>Open claude.ai/customize/connectors in a browser, choose Add custom connector, and paste this address:</p><p><b style="user-select:all;word-break:break-all">${esc(window.TRIPS.mcp)}</b></p><button id="tmcp" class="btn-small">Copy the address</button><p>If it can't connect, the server may be asleep. Wait a minute and try again.</p></details></div>`;
   function nightLine(d) { // in Move days: the night of this day, and what it was if the move changed it
     const now = d.camp ? d.camp.name : '', was = nightWas[d.src];
     if (!now && !was) return '';
@@ -1241,6 +1241,10 @@
   function go(t) { if (location.hash === '#' + t) route(); else location.hash = t; }
   window.addEventListener('hashchange', route);
 
+  view.addEventListener('click', e => { // on the way to Claude: put the phrase on the clipboard, ready to paste on the sign-in page
+    const a = e.target.closest('#tcgo'); if (!a || !navigator.clipboard) return;
+    navigator.clipboard.writeText(a.dataset.phrase).then(() => { const m = document.getElementById('cmsg'); if (m) m.textContent = 'Phrase copied, ready to paste.'; }, () => {});
+  });
   view.addEventListener('click', e => { // hand the route over as a GPX file made from the copy kept on the phone, with its proper type
     const a = e.target.closest('a[data-route]'); if (!a) return;
     const text = routeText[a.dataset.route]; if (!text) return; // not loaded: the plain link does the job
