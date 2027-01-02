@@ -15,6 +15,9 @@ put("id:'okarito-overnight-1'", "  { id:'okarito-kiwi',",
   { id:'okarito-overnight-2', coords:[-43.2216,170.1660], name:'Ōkārito Overnight Kayak Day 2: Beach camp → Ōkārito', ${KAYAK}, multiDayPart:2, notes:'Paddle back to the van at Ōkārito. The time depends on the tide, so the 3 hours here is an estimate. DOC says to stay upstream of the wharf building: the flow near the lagoon mouth can be dangerous.' },
   { id:'si-van-return', coords:[-43.5321,172.6362], name:'Return the campervan, Christchurch', zone:'CHC', baseZone:'CHC', types:['scenic'], dist:0, gain:0, actHrs:0.5, driveFromBase:0, hard:false, rec:false, isNew:false, campHint:'not chosen yet', notes:'Due back by 3 PM. The map point is the middle of Christchurch, not the depot, so check the address on the rental agreement. Allow time to refuel, empty the van and clean it.' },
 `);
+put("id:'remarkables-grand-traverse'", "  { id:'ben-lomond',",
+`  { id:'remarkables-grand-traverse', coords:[-45.0540,168.8150], name:'Remarkables Grand Traverse — Double Cone + Single Cone', zone:'Queenstown', baseZone:'Queenstown', types:['climb'], dist:0, gain:0, actHrs:9, driveFromBase:0.75, hard:true, rec:true, link:'https://www.thecrag.com/en/climbing/new-zealand/queenstown/remarkables/route/1014684765', isNew:false, notes:'Alpine rock ridge, grade 2+, no glacier. Mostly exposed scrambling with steep steps. 60 m rope, small rack, long slings; abseils on the way. Guides allow 8–10 hours. Carry all your water. Snow can sit in the descent gully and fresh snow makes it much harder: if there is any, you need axes and crampons or another day. Needs a dry, settled forecast. Check the access road is open.' },
+`);
 // New campsites go at the end of a region's list: a saved choice is a position in it
 const end = (zone, text) => {
   if (h.includes(text)) return;
@@ -24,5 +27,6 @@ const end = (zone, text) => {
 };
 end('Franz Josef', "    { name:'Ōkārito remote beach (walk-in: by kayak only)', coords:[-43.2216,170.1660], link:'https://okarito.co.nz/kayak-tours/overnight-kayak-adventure/', type:'doc-standard', selfContainedOnly:false },");
 end('CHC', "    { name:'Somewhere to stay in Christchurch (not chosen yet)', type:'lodging', selfContainedOnly:false },");
+end('Takaka', "    { name:'Hangdog Camp, Paines Ford (climbers’ camp)', coords:[-40.8831,172.8107], link:'https://nzcamping.com/camp-directory/camp-listing/south-island/tasman-nelson/hangdog/', type:'holiday-park', selfContainedOnly:false },");
 fs.writeFileSync(file, h);
 console.log('places added to', file);
