@@ -22,7 +22,7 @@
     'si-east-matukituki-1': [4, 5, 'sum'], 'si-east-matukituki-2': [4, 5, 'sum'], 'si-camp-stream': [6, 8, 'sum'], 'si-stag-saddle': [14, 16, 'sum'],
     'si-cedar-flat': [4, 5], 'si-cedar-flat-2': [4, 5], 'si-cedar-flat-day': [8, 10, 'sum'], 'si-mt-brown-day': [6, 8, 'sum', 'Remote Huts'],
     'si-travers-sabine-1': [16.5, 19.5, 'sum'], 'si-travers-sabine-2': [14, 14, 'sum'], 'si-inland-pack': [8, 8], 'si-gillespie-1': [12, 14, 'sum'], 'si-brodrick-1': [9, 9],
-    'si-heaphy-hut-day': [10, 10, 'sum'], 'si-copland-day': [14, 14, 'sum'], 'si-doubting-devil': [11, 11, 'sum'], 'si-mataketake-1': [9, 9], 'si-mataketake-2': [8, 8]
+    'si-heaphy-hut-day': [10, 10, 'sum'], 'si-copland-day': [14, 14, 'sum'], 'si-doubting-devil': [11, 11, 'sum'], 'si-mataketake-1': [9, 9], 'si-mataketake-2': [8, 8], 'si-casey-1': [7, 8], 'si-casey-2': [7.5, 8.5]
   };
   const five = h => Math.round(h * 12) / 12, sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
   const naismith = (km, gain) => km / 5 + gain / 600;
