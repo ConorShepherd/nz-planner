@@ -447,10 +447,12 @@
     touch(kind + '|' + key); save(); planChanged(true); dropStaleCamps(before, kind === 'eve');
   }
   const zonesNow = () => (DER ? DER.map(d => ({ zone: d.zone, camp: d.camp ? d.camp.name : '' })) : null);
-  function toast(msg, ms) { // a short line that says what just happened, then goes
+  function toast(msg, ms, act, fn) { // a short line that says what just happened, then goes; it can carry one button
     const old = document.getElementById('toast'); if (old) old.remove();
     const t = document.createElement('div'); t.id = 'toast'; t.dataset.at = tab + '|' + shown; t.setAttribute('role', 'status'); t.textContent = msg;
     t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:84px;z-index:50;padding:12px 14px;border-radius:12px;background:var(--ink);color:var(--ground);font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)';
+    if (act) { t.style.display = 'flex'; t.style.alignItems = 'center'; t.style.gap = '12px'; const sp = document.createElement('span'); sp.textContent = msg; sp.style.flex = '1'; t.textContent = ''; t.appendChild(sp);
+      const bt = document.createElement('button'); bt.textContent = act; bt.style.cssText = 'flex:none;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;font-weight:700'; bt.addEventListener('click', e => { e.stopPropagation(); t.remove(); fn(); }); t.appendChild(bt); }
     document.body.appendChild(t); setTimeout(() => { if (t.parentNode) t.remove(); }, ms || 7000);
   }
   // As the planner does. A chosen campsite is a place in one region's list. When the night moves to another
@@ -910,9 +912,9 @@
       const { d, isT, top } = planRow(s), past = s < todayIdx;
       h += `<div class="dayrow ${isT ? 'today' : ''} ${past ? 'past' : ''}" id="d${s}"><button data-open="${s}" aria-expanded="${!!open[s]}">${top}<span class="pill l${d.level}">${lvl(d)}</span></button>`;
       if (open[s]) {
-        h += `<div class="body">` + d.acts.map(a => `<div><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>`).join('') +
+        h += `<div class="body">` + d.acts.map((a, ai) => `<div class="row" style="align-items:flex-start;gap:10px"><div class="grow"><b>${esc(a.name)}</b><div class="small">${[a.dist ? km(a.dist) : '', a.gain ? a.gain + ' m climb' : '', timeTxt(a), a.booked ? 'booked' : a.book ? 'needs booking' : ''].filter(Boolean).join(' · ')}</div>${a.my ? `<div class="mine" style="margin-top:6px">${esc(a.my)}</div>` : ''}</div>${canEdit() && !isOption(a) ? `<button class="btn-small" data-prm="${s}|${ai}" aria-label="Remove ${esc(a.name)} from ${esc(dlabel(d.date))}" style="min-width:46px;flex:none">✕</button>` : ''}</div>`).join('') +
           (d.camp ? `<div><span class="small">Night</span><br><b>${esc(d.camp.name)}</b></div>` : '') +
-          `<button class="btn-small" data-go="${s}">Open this day</button></div>`;
+          `<div class="row" style="gap:8px">${canEdit() ? `<button class="btn-small grow" data-padd="${s}">Add a stop</button>` : ''}<button class="btn-small grow" data-go="${s}">Open this day</button></div></div>`;
       }
       h += `</div>`;
     }
@@ -1305,6 +1307,12 @@
     else if (b.id === 'undo') { const dt = day(shown).date, names = Object.keys(store.done[dt] || {}); delete store.done[dt]; names.forEach(n => touch('done|' + dt + '|' + n)); save(); render(true); }
     else if (ds.done != null) { const dt = day(shown).date, m = store.done[dt] = store.done[dt] || {}; if (m[ds.done]) delete m[ds.done]; else m[ds.done] = true; touch('done|' + dt + '|' + ds.done); save(); if (ENG && dt === todayIso) readEngine(); render(true); }
     else if (ds.open != null) { open[ds.open] = !open[ds.open]; render(true); }
+    else if (ds.prm != null) { // remove a stop straight from the Plan list, with a way back
+      const [ps, pi] = ds.prm.split('|').map(Number), d = day(ps), ids = d.acts.map(a => a.id), gone = d.acts[pi]; if (!gone) return;
+      const key = dk(d.src), had = store.ed.sched[key]; ids.splice(pi, 1); setStops(d, ids);
+      const said = (document.getElementById('toast') || {}).textContent || ''; // a campsite may have been cleared by the change
+      toast('Removed ' + short(gone.name) + ' from ' + dlabel(d.date) + '.' + (said ? ' ' + said : ''), 9000, 'Undo', () => { setKey('sched', key, had); }); }
+    else if (ds.padd != null) { shown = +ds.padd; editing = true; equery = ''; go('today'); }
     else if (ds.go != null) { shown = +ds.go; if (draft) { endDraft(); planChanged(true); } go('today'); }
     else if (b.id === 'move') { if (!canEdit()) return; nightWas = {}; for (let q = 0; q < N; q++) { const x = day(q); nightWas[x.src] = x.camp ? x.camp.name : ''; } ENG.draft.start(); readDraft(); readEngine(); render(false); }
     else if (ds.up != null || ds.down != null) { ENG.draft.move(+(ds.up != null ? ds.up : ds.down), ds.up != null ? -1 : 1); readDraft(); readEngine(); render(true); }
@@ -1540,7 +1548,7 @@
   })();
 
   // A page left open keeps running old code. Ask the site which version is current and offer a refresh.
-  const APP_VERSION = '44';
+  const APP_VERSION = '45';
   function checkVersion() {
     if (location.protocol !== 'https:' || !/onrender\.com$/.test(location.hostname)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
